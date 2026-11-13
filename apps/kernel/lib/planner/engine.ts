@@ -48,6 +48,7 @@ export interface FlexibleCandidate {
   description: string;
   minutes: number;
   priority?: number;
+  minSessionMinutes?: number;
 }
 
 export interface PlannedSession {
@@ -430,7 +431,7 @@ export function buildPlannerPlan(input: PlannerEngineInput): PlannerEngineResult
       description: item.description,
       kind: 'flexible',
       minutes: item.minutes,
-      minSessionMinutes: input.settings.minSessionMinutes,
+      minSessionMinutes: item.minSessionMinutes ?? input.settings.minSessionMinutes,
       maxSessionMinutes: Number.MAX_SAFE_INTEGER,
       priority: item.priority ?? 5,
     }));
@@ -682,8 +683,8 @@ export function getReplaceablePlannerEntryIds(
   nowMinute: number
 ): string[] {
   return entries.filter((entry) => {
-    if (entry.source !== 'planner' || entry.status !== 'pending') return false;
-    if (mode === 'from-now' && entry.locked) return false;
+    if (entry.source !== 'planner' || entry.status !== 'pending' || entry.locked) return false;
+    if (mode === 'full') return true;
     const start = entry.startTime ? parseTimeToMinutes(entry.startTime) : null;
     return start !== null && start >= nowMinute;
   }).map((entry) => entry.id);

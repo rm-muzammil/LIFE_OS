@@ -42,16 +42,24 @@ export async function getApiUserId(): Promise<string | null> {
   const session = await getServerSession(authOptions);
   if (session?.user?.id) return session.user.id;
 
-  const authHeader = headers().get('authorization');
-  if (authHeader?.startsWith('Bearer ')) {
-    const token = authHeader.slice('Bearer '.length);
-    try {
-      const decoded = jwt.verify(token, process.env.NEXTAUTH_SECRET!) as { sub?: string };
-      if (decoded.sub) return decoded.sub;
-    } catch {
-      // Invalid, expired, or forged mobile token — fall through to null.
-    }
-  }
+  const requestHeaders = headers();
+  const authHeader = requestHeaders.get('authorization');
+  const token = authHeader?.startsWith('Bearer ') ? authHeader.slice('Bearer '.length) : null;
+  if (!token) return null;
 
-  return null;
+  try {
+    const decoded = jwt.verify(token, process.env.NEXTAUTH_SECRET!, {
+      algorithms: ['HS256'],
+    }) as { sub?: string };
+    return decoded.sub ?? null;
+  } catch {
+    // Invalid, expired, or forged mobile token.
+    return null;
+  }
+}
+
+export function createInternalUserToken(userId: string): string {
+  const secret = process.env.INTERNAL_CRON_SECRET;
+  if (!secret) throw new Error('INTERNAL_CRON_SECRET is required for internal user-scoped requests');
+  return jwt.sign({ purpose: 'cron-generate' }, secret, { subject: userId, expiresIn: '5m' });
 }

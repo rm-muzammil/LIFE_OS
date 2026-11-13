@@ -10,13 +10,21 @@ interface TodayResponse {
   exists: boolean;
   generationError?: string | null;
   generatedAt?: string;
+  plannerMode?: boolean;
   visible: ScheduledTask[];
   missed: ScheduledTask[];
   upcoming: ScheduledTask[];
   done: ScheduledTask[];
+  skipped?: ScheduledTask[];
+  commitments?: ScheduledTask[];
+  notes?: { id: string; date: string; role: string; content: string }[];
+  prayerTimes?: { fajr: string; dhuhr: string; asr: string; maghrib: string; isha: string };
 }
 
-function groupByWindow(tasks: ScheduledTask[]) {
+function groupByWindow(
+  tasks: ScheduledTask[],
+  prayerTimes?: TodayResponse['prayerTimes']
+) {
   const windows: { label: string; tasks: ScheduledTask[] }[] = [
     { label: 'Before Fajr', tasks: [] },
     { label: 'Fajr → Dhuhr', tasks: [] },
@@ -30,21 +38,42 @@ function groupByWindow(tasks: ScheduledTask[]) {
     return h * 60 + m;
   };
   for (const task of tasks) {
-    const label = task.timeLabel.includes('Fajr')
-      ? task.time && toMin(task.time) < 300
+    const time = task.startTime ?? task.time;
+    const minute = toMin(time);
+    const label = prayerTimes
+      ? minute < toMin(prayerTimes.fajr)
         ? 'Before Fajr'
-        : 'Fajr → Dhuhr'
-      : task.timeLabel.includes('Dhuhr')
-      ? 'Fajr → Dhuhr'
-      : task.timeLabel.includes('Asr')
-      ? 'Dhuhr → Asr'
-      : task.timeLabel.includes('Maghrib')
-      ? 'Asr → Maghrib'
-      : task.timeLabel.includes('Isha')
-      ? 'Maghrib → Isha'
-      : 'After Isha';
+        : minute < toMin(prayerTimes.dhuhr)
+          ? 'Fajr → Dhuhr'
+          : minute < toMin(prayerTimes.asr)
+            ? 'Dhuhr → Asr'
+            : minute < toMin(prayerTimes.maghrib)
+              ? 'Asr → Maghrib'
+              : minute < toMin(prayerTimes.isha)
+                ? 'Maghrib → Isha'
+                : 'After Isha'
+      : task.timeLabel.includes('Fajr')
+        ? task.time && toMin(task.time) < 300
+          ? 'Before Fajr'
+          : 'Fajr → Dhuhr'
+        : task.timeLabel.includes('Dhuhr')
+          ? 'Fajr → Dhuhr'
+          : task.timeLabel.includes('Asr')
+            ? 'Dhuhr → Asr'
+            : task.timeLabel.includes('Maghrib')
+              ? 'Asr → Maghrib'
+              : task.timeLabel.includes('Isha')
+                ? 'Maghrib → Isha'
+                : 'After Isha';
     const bucket = windows.find((w) => w.label === label) ?? windows[windows.length - 1];
     bucket.tasks.push(task);
+  }
+  if (prayerTimes) {
+    for (const window of windows) {
+      window.tasks.sort((first, second) =>
+        toMin(first.startTime ?? first.time) - toMin(second.startTime ?? second.time)
+      );
+    }
   }
   return windows.filter((w) => w.tasks.length > 0);
 }
@@ -86,15 +115,34 @@ export default function SchedulePage() {
     load();
   }
 
-  async function regenerate() {
+  async function regenerate(mode: 'full' | 'from-now' = 'full') {
     setRegenerating(true);
-    await fetch('/api/scheduler/generate', {
+    const response = await fetch('/api/scheduler/generate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ force: true }),
+      body: JSON.stringify({ force: true, mode }),
     });
+    const result = await response.json() as { confirmationRequired?: boolean; prompt?: string };
+    if (result.confirmationRequired && window.confirm(
+      result.prompt ?? "Replace today's pending AI items with the planner's plan?"
+    )) {
+      await fetch('/api/scheduler/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ force: true, mode, confirmedReplaceAi: true }),
+      });
+    }
     await load();
     setRegenerating(false);
+  }
+
+  async function markSkipped(id: string) {
+    await fetch(`/api/scheduler/tasks/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'skipped' }),
+    });
+    await load();
   }
 
   async function submitNotes() {
@@ -109,8 +157,10 @@ export default function SchedulePage() {
     setSavingNotes(false);
   }
 
-  const allActive = data ? [...data.visible, ...data.upcoming] : [];
-  const windows = groupByWindow(allActive);
+  const allActive = data
+    ? [...data.visible, ...data.upcoming, ...(data.commitments ?? [])]
+    : [];
+  const windows = groupByWindow(allActive, data?.plannerMode ? data.prayerTimes : undefined);
   const now = new Date();
 
   return (
@@ -123,13 +173,22 @@ export default function SchedulePage() {
           </p>
         </div>
         <button
-          onClick={regenerate}
+          onClick={() => regenerate('full')}
           disabled={regenerating}
           className="flex items-center gap-1.5 rounded-lg border border-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-400 hover:text-zinc-100 hover:border-zinc-700 transition-colors"
         >
           {regenerating ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
           Regenerate
         </button>
+        {data?.plannerMode && (
+          <button
+            onClick={() => regenerate('from-now')}
+            disabled={regenerating}
+            className="ml-2 rounded-lg border border-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-400 hover:text-zinc-100 hover:border-zinc-700 disabled:opacity-40 transition-colors"
+          >
+            Replan from now
+          </button>
+        )}
       </div>
 
       {loading && <p className="text-sm text-zinc-600">Loading...</p>}
@@ -138,7 +197,7 @@ export default function SchedulePage() {
         <div className="rounded-xl border border-zinc-900 bg-zinc-900/40 p-6 text-center">
           <p className="text-sm text-zinc-400 mb-3">No schedule generated for today yet.</p>
           <button
-            onClick={regenerate}
+            onClick={() => regenerate('full')}
             disabled={regenerating}
             className="rounded-lg bg-brand-500 px-4 py-2 text-sm font-medium text-zinc-950"
           >
@@ -158,7 +217,7 @@ export default function SchedulePage() {
           <p className="text-xs font-medium text-red-500 mb-2">Missed today</p>
           <div className="space-y-2">
             {data.missed.map((t) => (
-              <TaskCard key={t.id} task={t} onMarkDone={markDone} />
+              <TaskCard key={t.id} task={t} onMarkDone={markDone} onSkip={markSkipped} />
             ))}
           </div>
         </div>
@@ -170,7 +229,7 @@ export default function SchedulePage() {
             <p className="text-xs font-medium text-zinc-600 mb-2">{w.label}</p>
             <div className="space-y-2">
               {w.tasks.map((t) => (
-                <TaskCard key={t.id} task={t} onMarkDone={markDone} />
+                <TaskCard key={t.id} task={t} onMarkDone={markDone} onSkip={markSkipped} />
               ))}
             </div>
           </div>
@@ -184,6 +243,31 @@ export default function SchedulePage() {
               <TaskCard key={t.id} task={t} onMarkDone={markDone} />
             ))}
           </div>
+        </div>
+      )}
+
+      {!loading && data?.plannerMode && (data.skipped?.length ?? 0) > 0 && (
+        <div className="mb-6">
+          <p className="text-xs font-medium text-zinc-700 mb-2">Skipped</p>
+          <div className="space-y-2">
+            {data.skipped?.map((t) => (
+              <TaskCard key={t.id} task={t} onMarkDone={markDone} onSkip={markSkipped} />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {!loading && data?.plannerMode && (data.notes?.length ?? 0) > 0 && (
+        <div className="mt-8 rounded-xl border border-zinc-900 bg-zinc-900/40 p-4">
+          <p className="text-xs font-medium text-zinc-400 mb-2">Schedule notes (read-only)</p>
+          <ul className="space-y-2">
+            {data.notes?.map((note) => (
+              <li key={note.id} className="text-xs text-zinc-500">
+                <span className="text-zinc-600">{note.date} · {note.role}</span>
+                <p className="mt-0.5 whitespace-pre-wrap text-zinc-400">{note.content}</p>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 

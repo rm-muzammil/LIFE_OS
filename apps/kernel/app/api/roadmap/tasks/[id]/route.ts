@@ -10,6 +10,7 @@ import {
 } from '@/lib/roadmap/repo';
 import { parseTaskInput, validateDateRange } from '@/lib/roadmap/validation';
 import { refreshRoadmapProvinceScore } from '@/lib/roadmap/api';
+import { syncRoadmapTaskSchedule } from '@/lib/planner/adapter';
 
 export const dynamic = 'force-dynamic';
 
@@ -58,6 +59,9 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
       ? { goalId: parents.goalId, milestoneId: parents.milestoneId }
       : {}),
   });
+  if (task && (input.status === 'done' || input.status === 'skipped')) {
+    await syncRoadmapTaskSchedule(userId, params.id, input.status);
+  }
   await refreshRoadmapProvinceScore(userId);
   return NextResponse.json({ task });
 }
@@ -67,7 +71,10 @@ export async function DELETE(_request: NextRequest, { params }: RouteContext) {
   if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   if (!isUuid(params.id)) return NextResponse.json({ error: 'invalid id' }, { status: 400 });
   const deleted = await deleteTask(userId, params.id);
-  if (!deleted) return NextResponse.json({ error: 'not found' }, { status: 404 });
+  if (!deleted) {
+    return NextResponse.json({ error: 'not found' }, { status: 404 });
+  }
   await refreshRoadmapProvinceScore(userId);
+  await syncRoadmapTaskSchedule(userId, params.id, 'deleted');
   return NextResponse.json({ deleted: true });
 }

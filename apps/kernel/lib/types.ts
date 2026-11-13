@@ -41,7 +41,7 @@ export type TaskProvince =
 
 export type TaskType = 'prayer' | 'sunnah' | 'task' | 'review' | 'deep-work';
 
-export type TaskStatus = 'pending' | 'done' | 'missed' | 'rescheduled';
+export type TaskStatus = 'pending' | 'done' | 'missed' | 'rescheduled' | 'skipped';
 
 export interface ScheduledTask {
   id: string; // uuid
@@ -57,6 +57,15 @@ export interface ScheduledTask {
   visibleAfter: string; // show only after this PKT time
   hideAfter: string | null; // null = never hide
   notifyAt: string; // PKT time to fire notification
+  startTime?: string;
+  endTime?: string;
+  kind?: 'prayer' | 'commitment' | 'roadmap' | 'track' | 'flexible';
+  source?: 'planner' | 'ai' | 'manual';
+  trackId?: string;
+  roadmapTaskId?: string;
+  plannedMinutes?: number;
+  locked?: boolean;
+  extra?: boolean;
 }
 
 export interface PrayerTimesConfig {

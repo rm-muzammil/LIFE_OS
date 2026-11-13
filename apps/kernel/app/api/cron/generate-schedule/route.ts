@@ -1,15 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import { provinces } from '@/db/schema';
+import { createInternalUserToken } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
 // Thin wrapper: Vercel cron hits this GET endpoint, which internally calls
 // the same generation logic as the manual "Regenerate" button (POST
-// /api/scheduler/generate), once per user. Kept as a separate route so
-// CRON_SECRET and SCHEDULER_API_SECRET stay independent — cron uses
-// CRON_SECRET like the existing pull-provinces cron does.
+// /api/scheduler/generate), once per user. CRON_SECRET authenticates the
+// cron endpoint; each internal request carries a short-lived signed user token.
 //
 // "All users" = every distinct userId with at least one province row, since
 // a user isn't meaningfully onboarded until they've registered a province
@@ -33,11 +33,12 @@ export async function GET(req: NextRequest) {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          'X-Internal-User-Token': createInternalUserToken(userId),
           ...(process.env.SCHEDULER_API_SECRET
             ? { Authorization: `Bearer ${process.env.SCHEDULER_API_SECRET}` }
             : {}),
         },
-        body: JSON.stringify({ userId }),
+        body: JSON.stringify({}),
         cache: 'no-store',
       });
       const data = await res.json().catch(() => ({}));

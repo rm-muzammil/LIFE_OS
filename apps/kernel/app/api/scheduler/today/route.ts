@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/db';
-import { dailySchedule } from '@/db/schema';
-import { eq, and } from 'drizzle-orm';
+import { chatMessages, dailySchedule } from '@/db/schema';
+import { eq, gte, and, desc, lte } from 'drizzle-orm';
 import { todayPKT, nowPKT } from '@/lib/time';
 import { computeVisibleTasks, sweepMissedPrayers } from '@/lib/scheduler';
+import { addCalendarDays } from '@/lib/planner/time';
 import { getApiUserId } from '@/lib/auth';
 import type { ScheduledTask } from '@/lib/types';
 
@@ -42,21 +43,49 @@ export async function GET() {
         .where(and(eq(dailySchedule.userId, userId), eq(dailySchedule.date, date)));
     }
 
-    const { visible, missed, upcoming, done } = computeVisibleTasks(tasks, now);
+    const { visible, missed, upcoming, done, skipped, commitments } = computeVisibleTasks(tasks, now);
+    const plannerMode = tasks.some((task) => task.source === 'planner');
+    const response: Record<string, unknown> = {
+      date,
+      exists: true,
+      status: row.status,
+      generationError: row.generationError,
+      generatedAt: row.generatedAt.toISOString(),
+      tasks,
+      visible,
+      missed,
+      upcoming,
+      done,
+    };
+
+    if (plannerMode) {
+      const recentNotes = await db.select({
+        id: chatMessages.id,
+        role: chatMessages.role,
+        content: chatMessages.content,
+        date: chatMessages.date,
+      }).from(chatMessages).where(and(
+        eq(chatMessages.userId, userId),
+        gte(chatMessages.date, addCalendarDays(date, -7)),
+        lte(chatMessages.date, date),
+        eq(chatMessages.feedsSchedule, true)
+      )).orderBy(desc(chatMessages.createdAt)).limit(50);
+      const prayerTimes = Object.fromEntries(
+        tasks
+          .filter((task) => task.kind === 'prayer')
+          .map((task) => [task.timeLabel.toLowerCase(), task.time])
+      );
+      Object.assign(response, {
+        plannerMode: true,
+        skipped,
+        commitments,
+        notes: recentNotes.reverse(),
+        ...(Object.keys(prayerTimes).length === 5 ? { prayerTimes } : {}),
+      });
+    }
 
     return NextResponse.json(
-      {
-        date,
-        exists: true,
-        status: row.status,
-        generationError: row.generationError,
-        generatedAt: row.generatedAt.toISOString(),
-        tasks,
-        visible,
-        missed,
-        upcoming,
-        done,
-      },
+      response,
       { headers: { 'Cache-Control': 'no-store, must-revalidate' } }
     );
   } catch (err) {
