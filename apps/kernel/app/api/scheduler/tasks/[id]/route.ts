@@ -66,7 +66,11 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       task.roadmapTaskId &&
       (body.status === 'done' || body.status === 'skipped')
     ) {
-      await syncPlannerTaskToRoadmap(userId, task.roadmapTaskId, body.status);
+      try {
+        await syncPlannerTaskToRoadmap(userId, task.roadmapTaskId, body.status);
+      } catch (err) {
+        console.error('scheduler/tasks PATCH roadmap sync failed', err);
+      }
     }
 
     return NextResponse.json({ task: updated });

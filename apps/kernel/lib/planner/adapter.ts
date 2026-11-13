@@ -189,19 +189,49 @@ export function mergePlannerScheduleTasks(params: {
   if (nowMinute === null) throw new RangeError('now must be a valid HH:MM time');
 
   const replaceableIds = new Set(getReplaceablePlannerEntryIds(
-    params.existing,
+    params.existing.map((task) => ({
+      id: task.id,
+      status: task.status,
+      source: task.source,
+      startTime: task.startTime,
+      locked: task.locked,
+      kind: task.kind,
+    })),
     params.mode,
     nowMinute
   ));
+  const donePrayerNames = new Set(
+    params.existing
+      .filter((task) => task.source === 'planner' && task.kind === 'prayer' && task.status === 'done')
+      .map((task) => normalizedPrayerName(task.title))
+      .filter((name): name is PrayerName => name !== null)
+  );
+  const pendingPrayerIds = new Set(
+    params.existing
+      .filter((task) =>
+        task.source === 'planner' &&
+        task.kind === 'prayer' &&
+        task.status === 'pending' &&
+        normalizedPrayerName(task.title) !== null
+      )
+      .map((task) => task.id)
+  );
   const kept = params.existing.filter((task) => {
     if (params.replaceLegacyAi && task.status === 'pending' && isAiTask(task) && !task.locked) {
       return false;
     }
+    if (pendingPrayerIds.has(task.id)) return false;
     return !replaceableIds.has(task.id);
   });
 
   const existingIds = new Set(kept.map((task) => task.id));
-  const additions = params.planned.filter((task) => !existingIds.has(task.id));
+  const additions = params.planned.filter((task) => {
+    if (task.kind === 'prayer') {
+      const prayerName = normalizedPrayerName(task.title);
+      if (prayerName && donePrayerNames.has(prayerName)) return false;
+    }
+    return !existingIds.has(task.id);
+  });
   return stableSortTasks([...kept, ...additions]);
 }
 
@@ -317,7 +347,7 @@ function prayerTasks(date: string, settings: PlannerSettings, prayers: PrayerTim
     if (startMinute === null) throw new RangeError(`Invalid ${name} time`);
     const endTime = formatMinutesAsTime(Math.min(1440, startMinute + settings.prayerBlockMinutes));
     return {
-      id: taskId(date, 'prayer', name.toLowerCase(), prayerTime),
+      id: `planner-${date}-prayer-${name.toLowerCase()}`,
       time: prayerTime,
       timeLabel: name,
       province: 'faith',

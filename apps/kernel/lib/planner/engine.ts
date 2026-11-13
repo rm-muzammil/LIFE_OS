@@ -675,6 +675,7 @@ export interface ExistingPlannerEntry {
   source?: string;
   startTime?: string;
   locked?: boolean;
+  kind?: string;
 }
 
 export function getReplaceablePlannerEntryIds(
@@ -683,7 +684,9 @@ export function getReplaceablePlannerEntryIds(
   nowMinute: number
 ): string[] {
   return entries.filter((entry) => {
-    if (entry.source !== 'planner' || entry.status !== 'pending' || entry.locked) return false;
+    if (entry.source !== 'planner' || entry.status === 'done') return false;
+    if (entry.locked) return entry.kind === 'commitment';
+    if (entry.status !== 'pending') return false;
     if (mode === 'full') return true;
     const start = entry.startTime ? parseTimeToMinutes(entry.startTime) : null;
     return start !== null && start >= nowMinute;

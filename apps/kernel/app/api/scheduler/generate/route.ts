@@ -72,9 +72,14 @@ export async function POST(req: NextRequest) {
   const isFastDay = isFastDayPKT(now);
 
   try {
-    const plannerSettings = await loadPlannerSettingsForUser(userId);
+    let plannerSettings: Awaited<ReturnType<typeof loadPlannerSettingsForUser>> | null = null;
+    try {
+      plannerSettings = await loadPlannerSettingsForUser(userId);
+    } catch (err) {
+      console.error('scheduler/generate planner settings load failed', err);
+    }
     const usePlannerEngine = dispatchGenerationMode({
-      engineEnabled: plannerSettings.engineEnabled,
+      engineEnabled: plannerSettings?.engineEnabled ?? false,
       planner: () => true,
       legacy: () => false,
     });
@@ -90,7 +95,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    if (usePlannerEngine) {
+    if (usePlannerEngine && plannerSettings) {
       const mode = body?.mode ?? 'full';
       if (mode !== 'full' && mode !== 'from-now') {
         return NextResponse.json({ error: 'mode must be full or from-now' }, { status: 400 });

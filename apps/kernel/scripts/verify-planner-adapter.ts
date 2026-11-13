@@ -146,6 +146,53 @@ assert.ok(emptyDay.tasks?.some((task) => task.kind === 'track' && task.trackId =
 assert.deepEqual(timeOrder(emptyDay.tasks ?? []), [...timeOrder(emptyDay.tasks ?? [])].sort());
 console.log('PASS full-day plan with no pre-existing items has the exact five legacy-shaped prayer entries');
 
+const editedCommitment = { ...commitment, startTime: '12:00', endTime: '12:30' };
+const editedCommitmentPlan = await preparePlannerSchedule(
+  { userId: 'fixture-user', date, mode: 'full', now, settings },
+  dependencies(emptyDay.tasks ?? [], {
+    async listCommitments() { return [editedCommitment]; },
+  })
+);
+const replannedCommitments = (editedCommitmentPlan.tasks ?? []).filter(
+  (task) => task.kind === 'commitment'
+);
+assert.equal(replannedCommitments.length, 1);
+assert.equal(replannedCommitments[0].startTime, '12:00');
+assert.equal(replannedCommitments[0].endTime, '12:30');
+const deletedCommitmentPlan = await preparePlannerSchedule(
+  { userId: 'fixture-user', date, mode: 'full', now, settings },
+  dependencies(emptyDay.tasks ?? [])
+);
+assert.equal(
+  (deletedCommitmentPlan.tasks ?? []).some((task) => task.kind === 'commitment'),
+  false
+);
+console.log('PASS replan updates edited commitment times and removes deleted commitments');
+
+const doneFajr = {
+  ...prayerItems[0],
+  status: 'done' as const,
+};
+const changedPrayers = { ...prayers, fajr: '05:45' };
+const changedPrayerPlan = await preparePlannerSchedule(
+  { userId: 'fixture-user', date, mode: 'full', now, settings },
+  dependencies([doneFajr], {
+    async getPrayerTimes() { return changedPrayers; },
+  })
+);
+const replannedFajr = (changedPrayerPlan.tasks ?? []).filter(
+  (task) => task.kind === 'prayer' && task.title === 'Pray Fajr'
+);
+assert.equal(replannedFajr.length, 1);
+assert.equal(replannedFajr[0].status, 'done');
+assert.equal(replannedFajr[0].time, '05:20');
+assert.equal(replannedFajr[0].id, `planner-${date}-prayer-fajr`);
+assert.equal(
+  (changedPrayerPlan.tasks ?? []).find((task) => task.title === 'Pray Dhuhr')?.id,
+  `planner-${date}-prayer-dhuhr`
+);
+console.log('PASS changed prayer times do not duplicate an already-done prayer');
+
 const aiPrayer = scheduledTask({
   id: 'legacy-fajr',
   time: '05:35',
@@ -200,7 +247,7 @@ const protectedExisting = [
   scheduledTask({ id: 'done-planner', time: '08:00', title: 'Done planner', startTime: '08:00', source: 'planner', status: 'done' }),
   scheduledTask({ id: 'past-planner', time: '08:30', title: 'Past planner', startTime: '08:30', source: 'planner' }),
   scheduledTask({ id: 'replace-planner', time: '10:00', title: 'Replace planner', startTime: '10:00', source: 'planner' }),
-  scheduledTask({ id: 'locked-planner', time: '10:30', title: 'Locked planner', startTime: '10:30', source: 'planner', locked: true, kind: 'commitment' }),
+  scheduledTask({ id: 'locked-planner', time: '10:30', title: 'Locked planner', startTime: '10:30', source: 'planner', locked: true, kind: 'roadmap' }),
   scheduledTask({ id: 'manual-item', time: '11:00', title: 'Manual item', source: 'manual' }),
   scheduledTask({ id: 'ai-item', time: '12:00', title: 'AI item', source: 'ai' }),
 ];
