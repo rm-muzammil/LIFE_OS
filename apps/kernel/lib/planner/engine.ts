@@ -684,8 +684,9 @@ export function getReplaceablePlannerEntryIds(
   nowMinute: number
 ): string[] {
   return entries.filter((entry) => {
-    if (entry.source !== 'planner' || entry.status === 'done') return false;
-    if (entry.locked) return entry.kind === 'commitment';
+    if (entry.source !== 'planner') return false;
+    if (entry.kind === 'commitment' && entry.locked) return true;
+    if (entry.locked) return false;
     if (entry.status !== 'pending') return false;
     if (mode === 'full') return true;
     const start = entry.startTime ? parseTimeToMinutes(entry.startTime) : null;

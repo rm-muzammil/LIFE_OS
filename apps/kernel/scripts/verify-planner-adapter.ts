@@ -296,6 +296,112 @@ assert.deepEqual(merged.map((task) => task.id), ['done', 'new', 'locked', 'ai', 
 assert.deepEqual(timeOrder(merged), ['08:00', '10:15', '11:00', '12:00', '13:00']);
 console.log('PASS merge keeps protected items, replaces only eligible planner items, and sorts by time');
 
+const statusMerge = mergePlannerScheduleTasks({
+  existing: [
+    scheduledTask({
+      id: 'skipped-session',
+      time: '09:00',
+      title: 'Skipped session',
+      startTime: '09:00',
+      source: 'planner',
+      kind: 'track',
+      status: 'skipped',
+    }),
+    scheduledTask({
+      id: 'missed-fajr',
+      time: '05:20',
+      title: 'Pray Fajr',
+      startTime: '05:20',
+      source: 'planner',
+      kind: 'prayer',
+      type: 'prayer',
+      status: 'missed',
+    }),
+    scheduledTask({
+      id: 'done-session',
+      time: '09:15',
+      title: 'Done session',
+      startTime: '09:15',
+      source: 'planner',
+      kind: 'track',
+      status: 'done',
+    }),
+    scheduledTask({
+      id: 'pending-session',
+      time: '10:00',
+      title: 'Old pending session',
+      startTime: '10:00',
+      source: 'planner',
+      kind: 'track',
+    }),
+    scheduledTask({
+      id: 'commitment-refresh',
+      time: '11:00',
+      title: 'Old commitment',
+      startTime: '11:00',
+      source: 'planner',
+      kind: 'commitment',
+      locked: true,
+      status: 'skipped',
+    }),
+  ],
+  planned: [
+    scheduledTask({
+      id: 'skipped-session',
+      time: '09:30',
+      title: 'Replanned skipped session',
+      startTime: '09:30',
+      source: 'planner',
+      kind: 'track',
+    }),
+    scheduledTask({
+      id: `planner-${date}-prayer-fajr`,
+      time: '05:45',
+      title: 'Pray Fajr',
+      startTime: '05:45',
+      source: 'planner',
+      kind: 'prayer',
+      type: 'prayer',
+    }),
+    scheduledTask({
+      id: 'done-session',
+      time: '09:45',
+      title: 'Replanned done session',
+      startTime: '09:45',
+      source: 'planner',
+      kind: 'track',
+    }),
+    scheduledTask({
+      id: 'new-session',
+      time: '10:15',
+      title: 'New pending session',
+      startTime: '10:15',
+      source: 'planner',
+      kind: 'track',
+    }),
+    scheduledTask({
+      id: 'commitment-refresh',
+      time: '12:00',
+      title: 'Fresh commitment',
+      startTime: '12:00',
+      source: 'planner',
+      kind: 'commitment',
+      locked: true,
+    }),
+  ],
+  mode: 'full',
+  now,
+});
+assert.equal(statusMerge.find((task) => task.id === 'skipped-session')?.status, 'skipped');
+assert.equal(statusMerge.find((task) => task.id === 'done-session')?.status, 'done');
+assert.ok(!statusMerge.some((task) => task.id === 'pending-session'));
+assert.ok(statusMerge.some((task) => task.id === 'new-session'));
+assert.equal(statusMerge.filter((task) => task.kind === 'prayer' && task.title === 'Pray Fajr').length, 1);
+assert.equal(statusMerge.find((task) => task.id === 'missed-fajr')?.status, 'missed');
+assert.equal(statusMerge.find((task) => task.id === 'commitment-refresh')?.title, 'Fresh commitment');
+assert.equal(statusMerge.find((task) => task.id === 'commitment-refresh')?.status, 'pending');
+console.log('PASS full replan preserves skipped, missed, and done items, replaces pending items, and refreshes commitments');
+
 const shortFlexiblePlan = buildPlannerPlan({
   date,
   nowMinute: 600,

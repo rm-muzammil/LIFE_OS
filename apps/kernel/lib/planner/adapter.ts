@@ -200,9 +200,9 @@ export function mergePlannerScheduleTasks(params: {
     params.mode,
     nowMinute
   ));
-  const donePrayerNames = new Set(
+  const protectedPrayerNames = new Set(
     params.existing
-      .filter((task) => task.source === 'planner' && task.kind === 'prayer' && task.status === 'done')
+      .filter((task) => task.source === 'planner' && task.kind === 'prayer' && task.status !== 'pending')
       .map((task) => normalizedPrayerName(task.title))
       .filter((name): name is PrayerName => name !== null)
   );
@@ -228,7 +228,7 @@ export function mergePlannerScheduleTasks(params: {
   const additions = params.planned.filter((task) => {
     if (task.kind === 'prayer') {
       const prayerName = normalizedPrayerName(task.title);
-      if (prayerName && donePrayerNames.has(prayerName)) return false;
+      if (prayerName && protectedPrayerNames.has(prayerName)) return false;
     }
     return !existingIds.has(task.id);
   });
