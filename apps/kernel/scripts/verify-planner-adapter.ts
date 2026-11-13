@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {
+  arePlannerRoadmapSessionsDone,
   applyRoadmapScheduleSync,
   hasLegacyAiPrayerDuplicate,
   mergePlannerScheduleTasks,
@@ -271,6 +272,27 @@ const linked = scheduledTask({
 });
 const linkedDone = { ...linked, id: 'linked-done', status: 'done' as const };
 const unrelated = { ...linked, id: 'unrelated', roadmapTaskId: 'other-roadmap' };
+const splitPending = { ...linked, id: 'linked-second', status: 'pending' as const };
+assert.equal(
+  arePlannerRoadmapSessionsDone([{ ...linked, status: 'done' }, splitPending], 'roadmap-id'),
+  false
+);
+assert.equal(
+  arePlannerRoadmapSessionsDone(
+    [{ ...linked, status: 'done' }, { ...splitPending, status: 'done' }],
+    'roadmap-id'
+  ),
+  true
+);
+assert.equal(
+  arePlannerRoadmapSessionsDone(
+    [{ ...linked, status: 'done' }, { ...splitPending, status: 'skipped' }],
+    'roadmap-id'
+  ),
+  false
+);
+assert.equal(arePlannerRoadmapSessionsDone([linkedDone], 'roadmap-id'), true);
+console.log('PASS roadmap completes only after all linked planner sessions are done');
 const reversedDone = applyRoadmapScheduleSync([linked, linkedDone, unrelated], 'roadmap-id', 'done');
 assert.equal(reversedDone.find((task) => task.id === 'linked-roadmap')?.status, 'done');
 assert.equal(reversedDone.find((task) => task.id === 'linked-done')?.status, 'done');

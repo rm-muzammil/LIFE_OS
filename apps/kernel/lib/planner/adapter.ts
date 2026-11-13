@@ -595,6 +595,16 @@ export function applyRoadmapScheduleSync(
   );
 }
 
+export function arePlannerRoadmapSessionsDone(
+  tasks: ScheduledTask[],
+  roadmapTaskId: string
+): boolean {
+  const sessions = tasks.filter(
+    (task) => task.source === 'planner' && task.roadmapTaskId === roadmapTaskId
+  );
+  return sessions.length > 0 && sessions.every((task) => task.status === 'done');
+}
+
 export async function syncRoadmapTaskSchedule(
   userId: string,
   roadmapTaskId: string,
@@ -621,13 +631,23 @@ export async function syncRoadmapTaskSchedule(
 
 export async function syncPlannerTaskToRoadmap(
   userId: string,
-  roadmapTaskId: string,
-  status: 'done' | 'skipped'
+  roadmapTaskId: string
 ): Promise<void> {
+  const [schedule] = await db.select({
+    tasks: dailySchedule.tasks,
+  }).from(dailySchedule).where(and(
+    eq(dailySchedule.userId, userId),
+    eq(dailySchedule.date, todayPKT())
+  )).limit(1);
+  if (!schedule || !Array.isArray(schedule.tasks)) {
+    throw new Error("Today's schedule tasks could not be loaded for roadmap sync");
+  }
+  if (!arePlannerRoadmapSessionsDone(schedule.tasks as ScheduledTask[], roadmapTaskId)) return;
+
   const task = await getTask(userId, roadmapTaskId);
   if (!task) throw new Error('Linked roadmap task was not found for this user');
-  if (task.status === status) return;
-  const updated = await updateTask(userId, roadmapTaskId, { status });
+  if (task.status === 'done') return;
+  const updated = await updateTask(userId, roadmapTaskId, { status: 'done' });
   if (!updated) throw new Error('Linked roadmap task could not be updated');
   await refreshRoadmapProvinceScore(userId);
 }
