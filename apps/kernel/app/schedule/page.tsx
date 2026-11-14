@@ -11,6 +11,8 @@ interface TodayResponse {
   generationError?: string | null;
   generatedAt?: string;
   plannerMode?: boolean;
+  prayerSource?: 'auto' | 'manual' | 'default' | 'cache';
+  degraded?: boolean;
   visible: ScheduledTask[];
   missed: ScheduledTask[];
   upcoming: ScheduledTask[];
@@ -210,6 +212,12 @@ export default function SchedulePage() {
         <div className="mb-4 rounded-lg border border-amber-900/50 bg-amber-950/20 px-4 py-2 text-xs text-amber-500">
           Last generation had an issue: {data.generationError}
         </div>
+      )}
+
+      {!loading && data?.plannerMode && (data.prayerSource === 'default' || data.degraded) && (
+        <p className="mb-4 text-xs text-amber-500">
+          Prayer times are not configured, using defaults. Set your city or times in Planner settings.
+        </p>
       )}
 
       {!loading && data && data.missed.length > 0 && (

@@ -124,11 +124,19 @@ export async function POST(req: NextRequest) {
         settings: plannerSettings,
         confirmedReplaceAi: body?.confirmedReplaceAi,
       });
+      if ('error' in result) {
+        return NextResponse.json(
+          { error: 'Could not load your prayer times, please try again' },
+          { status: 503 }
+        );
+      }
       if (result.confirmationRequired) {
         return NextResponse.json({
           date,
           confirmationRequired: true,
           prompt: "Replace today's pending AI items with the planner's plan?",
+          prayerSource: result.prayerSource,
+          degraded: result.degraded,
         });
       }
       if (!result.tasks) throw new Error('Planner adapter returned no tasks without requiring confirmation');
@@ -151,6 +159,8 @@ export async function POST(req: NextRequest) {
         taskCount: result.taskCount,
         generationError: null,
         engine: 'planner',
+        prayerSource: result.prayerSource,
+        degraded: result.degraded,
       });
     }
 

@@ -4,7 +4,11 @@ import {
   computeFreeGaps,
   findOverlaps,
 } from '@/lib/planner/blocks';
-import { resolvePrayerTimes } from '@/lib/planner/prayer';
+import {
+  getPrayerTimesWithSource,
+  resolvePrayerTimes,
+  type PrayerTimesDependencies,
+} from '@/lib/planner/prayer';
 import {
   commitmentBufferWarning,
   parseCommitmentInput,
@@ -167,6 +171,7 @@ const manualFallback = await resolvePrayerTimes({
   throw new Error('mocked network failure');
 });
 assert.equal(manualFallback.source, 'manual', 'network failure falls back to manual times');
+assert.equal(manualFallback.degraded, true, 'network fallback is marked degraded');
 assert.deepEqual(mockedNetworkCalls, ['aladhan'], 'automatic source is attempted before fallback');
 
 const defaultFallback = await resolvePrayerTimes({
@@ -178,6 +183,7 @@ const defaultFallback = await resolvePrayerTimes({
   throw new Error('mocked network failure');
 });
 assert.equal(defaultFallback.source, 'default', 'missing manual times fall back to defaults');
+assert.equal(defaultFallback.degraded, true);
 assert.deepEqual(mockedNetworkCalls, ['aladhan', 'aladhan']);
 
 const staleManualCache = await resolvePrayerTimes({
@@ -190,6 +196,82 @@ const staleManualCache = await resolvePrayerTimes({
 });
 assert.equal(staleManualCache.source, 'default', 'non-auto cached fallback is not reused');
 assert.deepEqual(mockedNetworkCalls, ['aladhan', 'aladhan', 'aladhan']);
+
+function prayerDependencies(
+  overrides: Partial<PrayerTimesDependencies> = {}
+): PrayerTimesDependencies {
+  return {
+    async getSettings(userId) { return { ...settings, userId }; },
+    async getCached() { return null; },
+    async getManual() { return null; },
+    async cacheTimes() {},
+    async fetchAuto() { return null; },
+    ...overrides,
+  };
+}
+
+let settingsReads = 0;
+const manualAfterSettingsFailure = await getPrayerTimesWithSource('fixture-user', date, prayerDependencies({
+  async getSettings() {
+    settingsReads += 1;
+    throw new Error('settings read unavailable');
+  },
+  async getManual() { return manualPrayerTimes; },
+}));
+assert.equal(settingsReads, 2, 'settings read retries once');
+assert.equal(manualAfterSettingsFailure.lookupSource, 'manual');
+assert.equal(manualAfterSettingsFailure.degraded, true);
+
+let failedSettingsReads = 0;
+let failedCacheReads = 0;
+let failedManualReads = 0;
+let cacheWrites = 0;
+const unavailablePrayerTimes = await getPrayerTimesWithSource('fixture-user', date, prayerDependencies({
+  async getSettings() {
+    failedSettingsReads += 1;
+    throw new Error('settings read unavailable');
+  },
+  async getCached() {
+    failedCacheReads += 1;
+    throw new Error('cache read unavailable');
+  },
+  async getManual() {
+    failedManualReads += 1;
+    throw new Error('manual read unavailable');
+  },
+  async cacheTimes() { cacheWrites += 1; },
+}));
+assert.equal(failedSettingsReads, 2);
+assert.equal(failedCacheReads, 2);
+assert.equal(failedManualReads, 2);
+assert.equal(unavailablePrayerTimes.lookupSource, 'default');
+assert.equal(unavailablePrayerTimes.degraded, true);
+assert.equal(cacheWrites, 0);
+
+const unconfiguredPrayerTimes = await getPrayerTimesWithSource(
+  'fixture-user',
+  date,
+  prayerDependencies()
+);
+assert.equal(unconfiguredPrayerTimes.lookupSource, 'default');
+assert.equal(unconfiguredPrayerTimes.degraded, false);
+
+let automaticLookups = 0;
+const cachedPrayerTimes = await getPrayerTimesWithSource('fixture-user', date, prayerDependencies({
+  async getSettings(userId) {
+    return { ...autoSettings, userId };
+  },
+  async getCached() {
+    return { times: prayerTimes, source: 'auto' };
+  },
+  async fetchAuto() {
+    automaticLookups += 1;
+    throw new Error('Aladhan unavailable');
+  },
+}));
+assert.equal(cachedPrayerTimes.lookupSource, 'cache');
+assert.equal(cachedPrayerTimes.degraded, false);
+assert.equal(automaticLookups, 0, 'a valid automatic cache avoids a network lookup');
 
 const cityWithWhitespace = parseSettingsInput({ prayerCity: '  Lahore  ' });
 assert.deepEqual(cityWithWhitespace, { ok: true, value: { prayerCity: 'Lahore' } });

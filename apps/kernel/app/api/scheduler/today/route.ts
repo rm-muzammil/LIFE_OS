@@ -5,6 +5,7 @@ import { eq, gte, and, desc, lte } from 'drizzle-orm';
 import { todayPKT, nowPKT } from '@/lib/time';
 import { computeVisibleTasks, sweepMissedPrayers } from '@/lib/scheduler';
 import { addCalendarDays } from '@/lib/planner/time';
+import { getPrayerTimesWithSource } from '@/lib/planner/prayer';
 import { getApiUserId } from '@/lib/auth';
 import type { ScheduledTask } from '@/lib/types';
 
@@ -59,17 +60,20 @@ export async function GET() {
     };
 
     if (plannerMode) {
-      const recentNotes = await db.select({
-        id: chatMessages.id,
-        role: chatMessages.role,
-        content: chatMessages.content,
-        date: chatMessages.date,
-      }).from(chatMessages).where(and(
-        eq(chatMessages.userId, userId),
-        gte(chatMessages.date, addCalendarDays(date, -7)),
-        lte(chatMessages.date, date),
-        eq(chatMessages.feedsSchedule, true)
-      )).orderBy(desc(chatMessages.createdAt)).limit(50);
+      const [recentNotes, prayerResult] = await Promise.all([
+        db.select({
+          id: chatMessages.id,
+          role: chatMessages.role,
+          content: chatMessages.content,
+          date: chatMessages.date,
+        }).from(chatMessages).where(and(
+          eq(chatMessages.userId, userId),
+          gte(chatMessages.date, addCalendarDays(date, -7)),
+          lte(chatMessages.date, date),
+          eq(chatMessages.feedsSchedule, true)
+        )).orderBy(desc(chatMessages.createdAt)).limit(50),
+        getPrayerTimesWithSource(userId, date),
+      ]);
       const prayerTimes = Object.fromEntries(
         tasks
           .filter((task) => task.kind === 'prayer')
@@ -80,6 +84,8 @@ export async function GET() {
         skipped,
         commitments,
         notes: recentNotes.reverse(),
+        prayerSource: prayerResult.lookupSource,
+        degraded: prayerResult.degraded,
         ...(Object.keys(prayerTimes).length === 5 ? { prayerTimes } : {}),
       });
     }

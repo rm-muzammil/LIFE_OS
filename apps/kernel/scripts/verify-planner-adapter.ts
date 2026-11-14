@@ -115,6 +115,8 @@ const emptyDay = await preparePlannerSchedule(
   })
 );
 assert.equal(emptyDay.confirmationRequired, false);
+assert.equal(emptyDay.prayerSource, 'default');
+assert.equal(emptyDay.degraded, false);
 const prayerItems = (emptyDay.tasks ?? []).filter((task) => task.kind === 'prayer');
 assert.equal(prayerItems.length, 5);
 assert.deepEqual(
@@ -146,6 +148,42 @@ assert.ok(emptyDay.tasks?.some((task) => task.kind === 'commitment' && task.lock
 assert.ok(emptyDay.tasks?.some((task) => task.kind === 'track' && task.trackId === 'track-id'));
 assert.deepEqual(timeOrder(emptyDay.tasks ?? []), [...timeOrder(emptyDay.tasks ?? [])].sort());
 console.log('PASS full-day plan with no pre-existing items has the exact five legacy-shaped prayer entries');
+
+const unavailablePlan = await preparePlannerSchedule(
+  { userId: 'fixture-user', date, mode: 'full', now, settings },
+  dependencies([], {
+    async getPrayerTimes() {
+      return { ...prayers, source: 'default', lookupSource: 'default', degraded: true };
+    },
+  })
+);
+assert.deepEqual(unavailablePlan, {
+  error: 'prayer-times-unavailable',
+  tasks: null,
+  confirmationRequired: false,
+  prayerSource: 'default',
+  degraded: true,
+});
+
+for (const prayerSource of ['manual', 'cache'] as const) {
+  const degradedFallbackPlan = await preparePlannerSchedule(
+    { userId: 'fixture-user', date, mode: 'full', now, settings },
+    dependencies([], {
+      async getPrayerTimes() {
+        return {
+          ...prayers,
+          source: prayerSource === 'cache' ? 'auto' : 'manual',
+          lookupSource: prayerSource,
+          degraded: true,
+        };
+      },
+    })
+  );
+  assert.notEqual(degradedFallbackPlan.tasks, null);
+  assert.equal(degradedFallbackPlan.prayerSource, prayerSource);
+  assert.equal(degradedFallbackPlan.degraded, true);
+}
+console.log('PASS degraded default blocks planner output while manual/cache fallback sources remain usable');
 
 const editedCommitment = { ...commitment, startTime: '12:00', endTime: '12:30' };
 const editedCommitmentPlan = await preparePlannerSchedule(

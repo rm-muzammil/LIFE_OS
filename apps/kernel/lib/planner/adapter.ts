@@ -60,7 +60,10 @@ const HINT_ESTIMATES: Readonly<Record<string, number>> = {
 };
 
 type ScheduleHistoryRow = Pick<DailySchedule, 'date' | 'tasks'>;
-type PlannerPrayerTimes = PrayerTimes & { lookupSource?: PrayerTimesLookupSource };
+type PlannerPrayerTimes = PrayerTimes & {
+  lookupSource?: PrayerTimesLookupSource;
+  degraded?: boolean;
+};
 
 async function timedPlannerStep<T>(
   name: string,
@@ -144,11 +147,25 @@ export interface PreparePlannerScheduleParams {
   confirmedReplaceAi?: boolean;
 }
 
-export interface PreparePlannerScheduleResult {
+export interface PreparedPlannerSchedule {
   tasks: ScheduledTask[] | null;
   confirmationRequired: boolean;
   taskCount?: number;
+  prayerSource: PrayerTimesLookupSource;
+  degraded: boolean;
 }
+
+export interface PlannerSchedulePrayerTimesError {
+  error: 'prayer-times-unavailable';
+  tasks: null;
+  confirmationRequired: false;
+  prayerSource: 'default';
+  degraded: true;
+}
+
+export type PreparePlannerScheduleResult =
+  | PreparedPlannerSchedule
+  | PlannerSchedulePrayerTimesError;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -539,9 +556,20 @@ export async function preparePlannerSchedule(
       (result) => result.lookupSource ?? 'default'
     ),
   ]);
+  const prayerSource = prayers.lookupSource ?? 'default';
+  const degraded = prayers.degraded ?? false;
+  if (degraded && prayerSource === 'default') {
+    return {
+      error: 'prayer-times-unavailable',
+      tasks: null,
+      confirmationRequired: false,
+      prayerSource: 'default',
+      degraded: true,
+    };
+  }
   const hasDuplicate = params.date === todayPKT() && hasLegacyAiPrayerDuplicate(existing, prayers);
   if (hasDuplicate && !params.confirmedReplaceAi) {
-    return { tasks: null, confirmationRequired: true };
+    return { tasks: null, confirmationRequired: true, prayerSource, degraded };
   }
 
   const weekOffset = (weekdayForDate(params.date) - params.settings.weekStart + 7) % 7;
@@ -614,7 +642,7 @@ export async function preparePlannerSchedule(
     now: params.now,
     replaceLegacyAi: hasDuplicate && Boolean(params.confirmedReplaceAi),
   });
-  return { tasks, confirmationRequired: false, taskCount: tasks.length };
+  return { tasks, confirmationRequired: false, taskCount: tasks.length, prayerSource, degraded };
 }
 
 export type RoadmapScheduleSyncAction = 'done' | 'skipped' | 'deleted';
