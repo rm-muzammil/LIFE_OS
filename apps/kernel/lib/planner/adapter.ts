@@ -26,7 +26,10 @@ import {
   type PrayerTimes,
 } from '@/lib/planner/types';
 import { getPlannerSettings, listCommitmentExceptions, listCommitments, listTracks } from '@/lib/planner/repo';
-import { getPrayerTimes } from '@/lib/planner/prayer';
+import {
+  getPrayerTimesWithSource,
+  type PrayerTimesLookupSource,
+} from '@/lib/planner/prayer';
 import { buildProvinceContext, extractPendingTaskHints, resolvePrayerHideAfter } from '@/lib/scheduler';
 import { getTask, updateTask } from '@/lib/roadmap/repo';
 import { refreshRoadmapProvinceScore } from '@/lib/roadmap/api';
@@ -57,6 +60,32 @@ const HINT_ESTIMATES: Readonly<Record<string, number>> = {
 };
 
 type ScheduleHistoryRow = Pick<DailySchedule, 'date' | 'tasks'>;
+type PlannerPrayerTimes = PrayerTimes & { lookupSource?: PrayerTimesLookupSource };
+
+async function timedPlannerStep<T>(
+  name: string,
+  operation: () => Promise<T>,
+  detail?: (result: T) => string
+): Promise<T> {
+  const startedAt = Date.now();
+  let suffix = '';
+  try {
+    const result = await operation();
+    if (detail) suffix = ` (${detail(result)})`;
+    return result;
+  } finally {
+    console.log(`[planner] ${name}${suffix}: ${Date.now() - startedAt}ms`);
+  }
+}
+
+function timedPlannerRun<T>(name: string, operation: () => T): T {
+  const startedAt = Date.now();
+  try {
+    return operation();
+  } finally {
+    console.log(`[planner] ${name}: ${Date.now() - startedAt}ms`);
+  }
+}
 
 export interface PlannerAdapterDependencies {
   getExistingTasks(userId: string, date: string): Promise<ScheduledTask[]>;
@@ -66,7 +95,7 @@ export interface PlannerAdapterDependencies {
   listDueRoadmapTasks(userId: string, date: string): Promise<RoadmapTask[]>;
   listProvinceRows(userId: string): Promise<Province[]>;
   listScheduleHistory(userId: string, startDate: string, endDate: string): Promise<ScheduleHistoryRow[]>;
-  getPrayerTimes(userId: string, date: string): Promise<PrayerTimes>;
+  getPrayerTimes(userId: string, date: string): Promise<PlannerPrayerTimes>;
 }
 
 const defaultDependencies: PlannerAdapterDependencies = {
@@ -102,7 +131,7 @@ const defaultDependencies: PlannerAdapterDependencies = {
       ));
   },
   async getPrayerTimes(userId, date) {
-    return getPrayerTimes(userId, date);
+    return getPrayerTimesWithSource(userId, date);
   },
 };
 
@@ -500,8 +529,15 @@ export async function preparePlannerSchedule(
   if (!params.settings.engineEnabled) throw new Error('Planner engine is disabled');
 
   const [existing, prayers] = await Promise.all([
-    dependencies.getExistingTasks(params.userId, params.date),
-    dependencies.getPrayerTimes(params.userId, params.date),
+    timedPlannerStep(
+      'existing tasks',
+      () => dependencies.getExistingTasks(params.userId, params.date)
+    ),
+    timedPlannerStep(
+      'prayer times lookup',
+      () => dependencies.getPrayerTimes(params.userId, params.date),
+      (result) => result.lookupSource ?? 'default'
+    ),
   ]);
   const hasDuplicate = params.date === todayPKT() && hasLegacyAiPrayerDuplicate(existing, prayers);
   if (hasDuplicate && !params.confirmedReplaceAi) {
@@ -511,12 +547,21 @@ export async function preparePlannerSchedule(
   const weekOffset = (weekdayForDate(params.date) - params.settings.weekStart + 7) % 7;
   const weekStartDate = addCalendarDays(params.date, -weekOffset);
   const [commitments, exceptions, tracks, roadmapTasks, provinceRows, history] = await Promise.all([
-    dependencies.listCommitments(params.userId),
-    dependencies.listCommitmentExceptions(params.userId, params.date),
-    dependencies.listTracks(params.userId),
-    dependencies.listDueRoadmapTasks(params.userId, params.date),
-    dependencies.listProvinceRows(params.userId),
-    dependencies.listScheduleHistory(params.userId, weekStartDate, params.date),
+    timedPlannerStep('commitments', () => dependencies.listCommitments(params.userId)),
+    timedPlannerStep(
+      'commitment exceptions',
+      () => dependencies.listCommitmentExceptions(params.userId, params.date)
+    ),
+    timedPlannerStep('tracks', () => dependencies.listTracks(params.userId)),
+    timedPlannerStep(
+      'due roadmap tasks',
+      () => dependencies.listDueRoadmapTasks(params.userId, params.date)
+    ),
+    timedPlannerStep('province rows', () => dependencies.listProvinceRows(params.userId)),
+    timedPlannerStep(
+      'history',
+      () => dependencies.listScheduleHistory(params.userId, weekStartDate, params.date)
+    ),
   ]);
   const cancelledIds = new Set(exceptions.map((exception) => exception.commitmentId));
   const fixedBlocks = buildFixedBlocks({
@@ -534,7 +579,7 @@ export async function preparePlannerSchedule(
   const activeTracks = tracks.filter((track) => track.active);
   const roadmapById = new Map(roadmapTasks.map((task) => [task.id, task]));
   const tracksById = new Map(activeTracks.map((track) => [track.id, track]));
-  const plan = buildPlannerPlan({
+  const plan = timedPlannerRun('engine run', () => buildPlannerPlan({
     date: params.date,
     nowMinute,
     settings: toEngineSettings(params.settings),
@@ -553,7 +598,7 @@ export async function preparePlannerSchedule(
     })),
     trackMinutesDone: trackMinutesDone(history),
     flexibleItems: flexible.candidates,
-  });
+  }));
 
   const planned = [
     ...prayerTasks(params.date, params.settings, prayers),

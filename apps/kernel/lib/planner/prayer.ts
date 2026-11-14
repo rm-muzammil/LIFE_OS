@@ -37,6 +37,12 @@ interface PrayerCandidate {
   source: PrayerSource;
 }
 
+export type PrayerTimesLookupSource = PrayerSource | 'cache';
+
+export interface PlannerPrayerTimesResult extends PrayerTimesResult {
+  lookupSource: PrayerTimesLookupSource;
+}
+
 export function isPrayerTimes(value: unknown): value is PrayerTimes {
   if (typeof value !== 'object' || value === null) return false;
   const times = value as Record<string, unknown>;
@@ -99,10 +105,8 @@ async function fetchAladhanTimes(
   const url = `https://api.aladhan.com/v1/timingsByCity/${requestDate}?${query.toString()}`;
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 4000);
     try {
-      const response = await fetch(url, { signal: controller.signal, cache: 'no-store' });
+      const response = await fetch(url, { signal: AbortSignal.timeout(4000), cache: 'no-store' });
       if (!response.ok) continue;
       const payload = (await response.json()) as AladhanPayload;
       const timings = payload.data?.timings;
@@ -118,8 +122,6 @@ async function fetchAladhanTimes(
       if (isPrayerTimes(parsed)) return parsed;
     } catch {
       if (attempt === 1) console.error('Planner Aladhan request failed after retry');
-    } finally {
-      clearTimeout(timeout);
     }
   }
   return null;
@@ -133,14 +135,22 @@ function defaultSettings(userId: string): PlannerSettings {
   return { ...DEFAULT_PLANNER_SETTINGS, userId };
 }
 
-export async function getPrayerTimes(userId: string, date: string): Promise<PrayerTimesResult> {
+export async function getPrayerTimesWithSource(
+  userId: string,
+  date: string
+): Promise<PlannerPrayerTimesResult> {
   let settings = defaultSettings(userId);
   let cached: Awaited<ReturnType<typeof getCachedPrayerTimes>> | null = null;
   let manual: PrayerTimes | null = null;
 
   try {
     if (!isPlannerDate(date)) {
-      return { ...DEFAULT_PRAYER_TIMES, source: 'default', isFriday: false };
+      return {
+        ...DEFAULT_PRAYER_TIMES,
+        source: 'default',
+        lookupSource: 'default',
+        isFriday: false,
+      };
     }
 
     try {
@@ -170,12 +180,23 @@ export async function getPrayerTimes(userId: string, date: string): Promise<Pray
       console.error('Manual prayer-time lookup failed; using default prayer times');
     }
 
+    const automaticConfigured =
+      settings.prayerAuto &&
+      Boolean(settings.prayerCity?.trim()) &&
+      Boolean(settings.prayerCountry?.trim());
+    const usedCache = Boolean(
+      automaticConfigured &&
+      cached?.source === 'auto' &&
+      isPrayerTimes(cached)
+    );
     const chosen = await resolvePrayerTimes({
       settings,
       cached: cached ? { times: cached, source: cached.source as PrayerSource } : null,
       manual,
     }, () => fetchAladhanTimes(date, settings));
 
+    const lookupSource: PrayerTimesLookupSource =
+      usedCache && chosen.source === 'auto' ? 'cache' : chosen.source;
     if (chosen.source === 'auto') {
       try {
         await cachePrayerTimes(userId, date, chosen.times, 'auto');
@@ -184,9 +205,24 @@ export async function getPrayerTimes(userId: string, date: string): Promise<Pray
       }
     }
 
-    return { ...chosen.times, source: chosen.source, isFriday: isFriday(date) };
+    return {
+      ...chosen.times,
+      source: chosen.source,
+      lookupSource,
+      isFriday: isFriday(date),
+    };
   } catch {
     console.error('Planner prayer provider failed; using default prayer times');
-    return { ...DEFAULT_PRAYER_TIMES, source: 'default', isFriday: isFriday(date) };
+    return {
+      ...DEFAULT_PRAYER_TIMES,
+      source: 'default',
+      lookupSource: 'default',
+      isFriday: isFriday(date),
+    };
   }
+}
+
+export async function getPrayerTimes(userId: string, date: string): Promise<PrayerTimesResult> {
+  const { lookupSource: _lookupSource, ...result } = await getPrayerTimesWithSource(userId, date);
+  return result;
 }
