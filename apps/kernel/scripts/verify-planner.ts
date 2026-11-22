@@ -222,6 +222,23 @@ assert.equal(settingsReads, 2, 'settings read retries once');
 assert.equal(manualAfterSettingsFailure.lookupSource, 'manual');
 assert.equal(manualAfterSettingsFailure.degraded, true);
 
+let manualRetryReads = 0;
+const manualAfterRetrySuccess = await getPrayerTimesWithSource('fixture-user', date, prayerDependencies({
+  async getManual() {
+    manualRetryReads += 1;
+    if (manualRetryReads === 1) throw new Error('first manual read unavailable');
+    return manualPrayerTimes;
+  },
+}));
+assert.equal(manualRetryReads, 2, 'manual read retries once');
+assert.equal(manualAfterRetrySuccess.lookupSource, 'manual');
+assert.equal(manualAfterRetrySuccess.degraded, false);
+assert.deepEqual(
+  manualAfterRetrySuccess,
+  { ...manualPrayerTimes, source: 'manual', lookupSource: 'manual', isFriday: true, degraded: false },
+  'retry success uses the real manual value without degradation'
+);
+
 let failedSettingsReads = 0;
 let failedCacheReads = 0;
 let failedManualReads = 0;

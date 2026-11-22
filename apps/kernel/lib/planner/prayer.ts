@@ -181,12 +181,10 @@ async function retryRead<T>(
   operation: () => Promise<T>,
   fallback: T
 ): Promise<{ value: T; degraded: boolean }> {
-  let degraded = false;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      return { value: await operation(), degraded };
+      return { value: await operation(), degraded: false };
     } catch {
-      degraded = true;
       if (attempt === 1) {
         console.error(`Planner ${name} failed after retry`);
       } else {
