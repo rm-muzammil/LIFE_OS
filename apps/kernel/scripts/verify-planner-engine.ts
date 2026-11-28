@@ -415,8 +415,8 @@ assert.deepEqual(getReplaceablePlannerEntryIds([
   { id: 'past', status: 'pending', source: 'planner', startTime: '11:00' },
   { id: 'locked', status: 'pending', source: 'planner', startTime: '14:00', locked: true },
   { id: 'future', status: 'pending', source: 'planner', startTime: '15:00' },
-], 'full', 720), ['locked', 'future']);
-console.log('PASS replanning preserves done, past, locked (from-now), and non-planner entries');
+], 'full', 720), ['past', 'future']);
+console.log('PASS full/from-now replacement respects source, status, lock, and time boundaries');
 
 const deterministicInput = makeInput({
   roadmapTasks: [

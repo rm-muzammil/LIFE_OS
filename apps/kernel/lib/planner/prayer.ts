@@ -35,6 +35,24 @@ interface AladhanPayload {
 interface PrayerCandidate {
   times: PrayerTimes;
   source: PrayerSource;
+  degraded: boolean;
+}
+
+export type PrayerTimesLookupSource = PrayerSource | 'cache';
+
+export interface PlannerPrayerTimesResult extends PrayerTimesResult {
+  lookupSource: PrayerTimesLookupSource;
+}
+
+export interface PrayerTimesDependencies {
+  getSettings(userId: string): Promise<PlannerSettings>;
+  getCached(userId: string, date: string): Promise<{
+    times: unknown;
+    source: PrayerSource;
+  } | null>;
+  getManual(userId: string): Promise<unknown>;
+  cacheTimes(userId: string, date: string, times: PrayerTimes): Promise<void>;
+  fetchAuto(date: string, settings: PlannerSettings): Promise<unknown>;
 }
 
 export function isPrayerTimes(value: unknown): value is PrayerTimes {
@@ -47,7 +65,7 @@ export function isPrayerTimes(value: unknown): value is PrayerTimes {
 }
 
 function validCandidate(value: unknown, source: PrayerSource): PrayerCandidate | null {
-  return isPrayerTimes(value) ? { times: value, source } : null;
+  return isPrayerTimes(value) ? { times: value, source, degraded: false } : null;
 }
 
 export async function resolvePrayerTimes(
@@ -65,23 +83,26 @@ export async function resolvePrayerTimes(
 
   if (automaticConfigured && params.cached?.source === 'auto') {
     const cachedAuto = validCandidate(params.cached.times, 'auto');
-    if (cachedAuto) return cachedAuto;
+    if (cachedAuto) return { ...cachedAuto, degraded: false };
   }
 
+  let degraded = false;
   if (automaticConfigured) {
     try {
       const automatic = validCandidate(await fetchAuto(), 'auto');
       if (automatic) return automatic;
+      degraded = true;
       console.error('Planner Aladhan response was invalid; using prayer-time fallback');
     } catch {
+      degraded = true;
       console.error('Planner Aladhan lookup failed; using prayer-time fallback');
     }
   }
 
   const manual = validCandidate(params.manual, 'manual');
-  if (manual) return manual;
+  if (manual) return { ...manual, degraded };
 
-  return { times: DEFAULT_PRAYER_TIMES, source: 'default' };
+  return { times: DEFAULT_PRAYER_TIMES, source: 'default', degraded };
 }
 
 async function fetchAladhanTimes(
@@ -99,10 +120,8 @@ async function fetchAladhanTimes(
   const url = `https://api.aladhan.com/v1/timingsByCity/${requestDate}?${query.toString()}`;
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 4000);
     try {
-      const response = await fetch(url, { signal: controller.signal, cache: 'no-store' });
+      const response = await fetch(url, { signal: AbortSignal.timeout(4000), cache: 'no-store' });
       if (!response.ok) continue;
       const payload = (await response.json()) as AladhanPayload;
       const timings = payload.data?.timings;
@@ -118,8 +137,6 @@ async function fetchAladhanTimes(
       if (isPrayerTimes(parsed)) return parsed;
     } catch {
       if (attempt === 1) console.error('Planner Aladhan request failed after retry');
-    } finally {
-      clearTimeout(timeout);
     }
   }
   return null;
@@ -133,60 +150,126 @@ function defaultSettings(userId: string): PlannerSettings {
   return { ...DEFAULT_PLANNER_SETTINGS, userId };
 }
 
-export async function getPrayerTimes(userId: string, date: string): Promise<PrayerTimesResult> {
-  let settings = defaultSettings(userId);
-  let cached: Awaited<ReturnType<typeof getCachedPrayerTimes>> | null = null;
-  let manual: PrayerTimes | null = null;
+const prayerTimesDependencies: PrayerTimesDependencies = {
+  async getSettings(userId) {
+    return getPlannerSettings(userId);
+  },
+  async getCached(userId, date) {
+    const row = await getCachedPrayerTimes(userId, date);
+    return row ? { times: row, source: row.source as PrayerSource } : null;
+  },
+  async getManual(userId) {
+    const [row] = await db.select({
+      fajr: prayerTimes.fajr,
+      dhuhr: prayerTimes.dhuhr,
+      asr: prayerTimes.asr,
+      maghrib: prayerTimes.maghrib,
+      isha: prayerTimes.isha,
+    }).from(prayerTimes)
+      .where(eq(prayerTimes.userId, userId))
+      .limit(1);
+    return row ?? null;
+  },
+  async cacheTimes(userId, date, times) {
+    await cachePrayerTimes(userId, date, times, 'auto');
+  },
+  fetchAuto: fetchAladhanTimes,
+};
 
-  try {
-    if (!isPlannerDate(date)) {
-      return { ...DEFAULT_PRAYER_TIMES, source: 'default', isFriday: false };
-    }
-
+async function retryRead<T>(
+  name: string,
+  operation: () => Promise<T>,
+  fallback: T
+): Promise<{ value: T; degraded: boolean }> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      settings = await getPlannerSettings(userId);
+      return { value: await operation(), degraded: false };
     } catch {
-      console.error('Planner settings lookup failed; using prayer-time fallback');
-    }
-
-    try {
-      cached = await getCachedPrayerTimes(userId, date);
-    } catch {
-      console.error('Planner prayer cache lookup failed; using uncached prayer times');
-    }
-
-    try {
-      const [row] = await db.select({
-        fajr: prayerTimes.fajr,
-        dhuhr: prayerTimes.dhuhr,
-        asr: prayerTimes.asr,
-        maghrib: prayerTimes.maghrib,
-        isha: prayerTimes.isha,
-      }).from(prayerTimes)
-        .where(eq(prayerTimes.userId, userId))
-        .limit(1);
-      manual = row && isPrayerTimes(row) ? row : null;
-    } catch {
-      console.error('Manual prayer-time lookup failed; using default prayer times');
-    }
-
-    const chosen = await resolvePrayerTimes({
-      settings,
-      cached: cached ? { times: cached, source: cached.source as PrayerSource } : null,
-      manual,
-    }, () => fetchAladhanTimes(date, settings));
-
-    if (chosen.source === 'auto') {
-      try {
-        await cachePrayerTimes(userId, date, chosen.times, 'auto');
-      } catch {
-        console.error('Planner prayer cache write failed');
+      if (attempt === 1) {
+        console.error(`Planner ${name} failed after retry`);
+      } else {
+        await new Promise((resolve) => setTimeout(resolve, 300));
       }
     }
-
-    return { ...chosen.times, source: chosen.source, isFriday: isFriday(date) };
-  } catch {
-    console.error('Planner prayer provider failed; using default prayer times');
-    return { ...DEFAULT_PRAYER_TIMES, source: 'default', isFriday: isFriday(date) };
   }
+  return { value: fallback, degraded: true };
+}
+
+export async function getPrayerTimesWithSource(
+  userId: string,
+  date: string,
+  dependencies: PrayerTimesDependencies = prayerTimesDependencies
+): Promise<PlannerPrayerTimesResult> {
+  let settings = defaultSettings(userId);
+  let degraded = false;
+
+  if (!isPlannerDate(date)) {
+    return {
+      ...DEFAULT_PRAYER_TIMES,
+      source: 'default',
+      lookupSource: 'default',
+      isFriday: false,
+      degraded: false,
+    };
+  }
+
+  const settingsRead = await retryRead(
+    'settings lookup',
+    () => dependencies.getSettings(userId),
+    defaultSettings(userId)
+  );
+  settings = settingsRead.value;
+  degraded ||= settingsRead.degraded;
+
+  const cachedRead = await retryRead(
+    'prayer cache lookup',
+    () => dependencies.getCached(userId, date),
+    null
+  );
+  degraded ||= cachedRead.degraded;
+
+  const manualRead = await retryRead(
+    'manual prayer-time lookup',
+    () => dependencies.getManual(userId),
+    null
+  );
+  const manual = isPrayerTimes(manualRead.value) ? manualRead.value : null;
+  degraded ||= manualRead.degraded;
+
+  const cached = cachedRead.value;
+  const usedCache = Boolean(
+    settings.prayerAuto &&
+    settings.prayerCity?.trim() &&
+    settings.prayerCountry?.trim() &&
+    cached?.source === 'auto' &&
+    isPrayerTimes(cached.times)
+  );
+  const chosen = await resolvePrayerTimes({
+    settings,
+    cached,
+    manual,
+  }, () => dependencies.fetchAuto(date, settings));
+
+  const lookupSource: PrayerTimesLookupSource =
+    usedCache && chosen.source === 'auto' ? 'cache' : chosen.source;
+  if (chosen.source === 'auto' && !usedCache) {
+    try {
+      await dependencies.cacheTimes(userId, date, chosen.times);
+    } catch {
+      console.error('Planner prayer cache write failed');
+    }
+  }
+
+  return {
+    ...chosen.times,
+    source: chosen.source,
+    lookupSource,
+    isFriday: isFriday(date),
+    degraded: degraded || chosen.degraded,
+  };
+}
+
+export async function getPrayerTimes(userId: string, date: string): Promise<PrayerTimesResult> {
+  const { lookupSource: _lookupSource, ...result } = await getPrayerTimesWithSource(userId, date);
+  return result;
 }

@@ -4,9 +4,12 @@ import { provinces, dailySchedule, chatMessages, prayerTimes } from '@/db/schema
 import { eq, gte, and, desc } from 'drizzle-orm';
 import { todayPKT, nowPKT, isFromToday } from '@/lib/time';
 import { callGemini, getUserGeminiKeys, parseJsonResponse, GeminiError } from '@/lib/gemini';
+import jwt from 'jsonwebtoken';
 import { buildProvinceContext, extractPendingTaskHints, buildSchedulerPrompt } from '@/lib/scheduler';
 import { INTERNAL_PROVINCES } from '@/lib/internal-provinces';
 import { getApiUserId } from '@/lib/auth';
+import { loadPlannerSettingsForUser, preparePlannerSchedule } from '@/lib/planner/adapter';
+import { dispatchGenerationMode } from '@/lib/planner/engine';
 import type { ScheduledTask, PrayerTimesConfig } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -29,32 +32,32 @@ function isFastDayPKT(d: Date): boolean {
 }
 
 export async function POST(req: NextRequest) {
-  const authHeader = req.headers.get('authorization');
   const body = await req.json().catch(() => ({}));
 
-  // Two ways to reach this route now that schedules are per-user:
-  //  1. Browser call (manual "Regenerate" button on /schedule) — no auth
-  //     header, resolved from the signed-in session cookie.
-  //  2. Server-to-server call (from /api/cron/generate-schedule, looping over
-  //     every user) — must present SCHEDULER_API_SECRET and pass userId
-  //     explicitly in the body, since a cron request has no session.
-  // NOTE: this makes SCHEDULER_API_SECRET effectively required for the cron
-  // path to work in multi-user mode — without it, cron-triggered generation
-  // returns 401 (the manual browser button is unaffected either way).
-  let userId: string;
-  if (authHeader) {
-    if (!process.env.SCHEDULER_API_SECRET || authHeader !== `Bearer ${process.env.SCHEDULER_API_SECRET}`) {
+  const internalToken = req.headers.get('x-internal-user-token');
+  let userId: string | null;
+  if (internalToken) {
+    const secret = process.env.INTERNAL_CRON_SECRET;
+    if (!secret) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    try {
+      const decoded = jwt.verify(internalToken, secret, {
+        algorithms: ['HS256'],
+      });
+      if (
+        typeof decoded === 'string' ||
+        decoded.purpose !== 'cron-generate' ||
+        typeof decoded.sub !== 'string'
+      ) {
+        return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      }
+      userId = decoded.sub;
+    } catch {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
-    if (!body?.userId || typeof body.userId !== 'string') {
-      return NextResponse.json({ error: 'userId is required for server-to-server calls' }, { status: 400 });
-    }
-    userId = body.userId;
   } else {
-    const sessionUserId = await getApiUserId();
-    if (!sessionUserId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    userId = sessionUserId;
+    userId = await getApiUserId();
   }
+  if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   // `force: true` = manual "Regenerate" button, always runs.
   // Omitted/false = cron-triggered call (including the Hobby-tier "retry" cron
@@ -69,6 +72,18 @@ export async function POST(req: NextRequest) {
   const isFastDay = isFastDayPKT(now);
 
   try {
+    let plannerSettings: Awaited<ReturnType<typeof loadPlannerSettingsForUser>> | null = null;
+    try {
+      plannerSettings = await loadPlannerSettingsForUser(userId);
+    } catch (err) {
+      console.error('scheduler/generate planner settings load failed', err);
+    }
+    const usePlannerEngine = dispatchGenerationMode({
+      engineEnabled: plannerSettings?.engineEnabled ?? false,
+      planner: () => true,
+      legacy: () => false,
+    });
+
     if (!force) {
       const existing = await db
         .select()
@@ -78,6 +93,68 @@ export async function POST(req: NextRequest) {
       if (existing[0] && existing[0].status === 'active' && !existing[0].generationError) {
         return NextResponse.json({ date, skipped: true, reason: 'already generated today' });
       }
+    }
+
+    if (usePlannerEngine && plannerSettings) {
+      const mode = body?.mode ?? 'full';
+      if (mode !== 'full' && mode !== 'from-now') {
+        return NextResponse.json({ error: 'mode must be full or from-now' }, { status: 400 });
+      }
+      if (body?.confirmedReplaceAi !== undefined && typeof body.confirmedReplaceAi !== 'boolean') {
+        return NextResponse.json({ error: 'confirmedReplaceAi must be a boolean' }, { status: 400 });
+      }
+
+      const result = await preparePlannerSchedule({
+        userId,
+        date,
+        mode,
+        now: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`,
+        settings: plannerSettings,
+        confirmedReplaceAi: body?.confirmedReplaceAi,
+      });
+      if ('error' in result) {
+        return NextResponse.json(
+          { error: 'Could not load your prayer times, please try again' },
+          { status: 503 }
+        );
+      }
+      if (result.confirmationRequired) {
+        return NextResponse.json({
+          date,
+          confirmationRequired: true,
+          prompt: "Replace today's pending AI items with the planner's plan?",
+          prayerSource: result.prayerSource,
+          degraded: result.degraded,
+        });
+      }
+      if (!result.tasks) throw new Error('Planner adapter returned no tasks without requiring confirmation');
+
+      await db
+        .insert(dailySchedule)
+        .values({ userId, date, tasks: result.tasks, status: 'active', generationError: null })
+        .onConflictDoUpdate({
+          target: [dailySchedule.userId, dailySchedule.date],
+          set: {
+            tasks: result.tasks,
+            generatedAt: new Date(),
+            status: 'active',
+            generationError: null,
+          },
+        });
+
+      return NextResponse.json({
+        date,
+        taskCount: result.taskCount,
+        generationError: null,
+        engine: 'planner',
+        prayerSource: result.prayerSource,
+        degraded: result.degraded,
+        dropped: result.dropped.map(({ title, reason, remainingMinutes }) => ({
+          title,
+          reason,
+          minutes: remainingMinutes,
+        })),
+      });
     }
 
     let provRows = await db

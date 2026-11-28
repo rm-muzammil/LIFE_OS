@@ -232,6 +232,8 @@ export interface VisibleTasksResult {
   missed: ScheduledTask[]; // missed prayers/tasks — shown separately, never occupy a visible slot
   upcoming: ScheduledTask[]; // everything else not yet visible
   done: ScheduledTask[];
+  skipped: ScheduledTask[];
+  commitments: ScheduledTask[];
 }
 
 /**
@@ -241,32 +243,42 @@ export interface VisibleTasksResult {
  */
 export function computeVisibleTasks(tasks: ScheduledTask[], nowPKT: Date): VisibleTasksResult {
   const nowMinutes = nowPKT.getHours() * 60 + nowPKT.getMinutes();
+  const actionable = tasks.filter((task) => task.kind !== 'commitment');
 
-  const missed = tasks.filter((t) => t.status === 'missed');
-  const done = tasks.filter((t) => t.status === 'done');
+  const missed = actionable.filter((t) => t.status === 'missed');
+  const done = actionable.filter((t) => t.status === 'done');
+  const skipped = actionable.filter((t) => t.status === 'skipped');
+  const commitments = tasks.filter((task) => task.kind === 'commitment');
 
-  const eligible = tasks
+  const eligible = actionable
     .filter((t) => t.status === 'pending' || t.status === 'rescheduled')
     .filter((t) => toMinutes(t.visibleAfter) <= nowMinutes)
     .filter((t) => (t.hideAfter ? toMinutes(t.hideAfter) > nowMinutes : true))
     .sort((a, b) => a.priority - b.priority || toMinutes(a.time) - toMinutes(b.time));
 
   const visible = eligible.slice(0, 3);
-  const upcoming = tasks.filter(
+  const upcoming = actionable.filter(
     (t) =>
       (t.status === 'pending' || t.status === 'rescheduled') &&
       !visible.includes(t) &&
       toMinutes(t.visibleAfter) > nowMinutes
   );
 
-  return { visible, missed, upcoming, done };
+  return { visible, missed, upcoming, done, skipped, commitments };
 }
 
 /** Marks a prayer task missed once its hideAfter window has passed uncompleted. Never reschedules prayers. */
 export function sweepMissedPrayers(tasks: ScheduledTask[], nowPKT: Date): ScheduledTask[] {
   const nowMinutes = nowPKT.getHours() * 60 + nowPKT.getMinutes();
   return tasks.map((t) => {
-    if (t.type === 'prayer' && t.status === 'pending' && t.hideAfter && toMinutes(t.hideAfter) <= nowMinutes) {
+    if (
+      t.type === 'prayer' &&
+      t.kind !== 'commitment' &&
+      !t.locked &&
+      t.status === 'pending' &&
+      t.hideAfter &&
+      toMinutes(t.hideAfter) <= nowMinutes
+    ) {
       return { ...t, status: 'missed' as const };
     }
     return t;

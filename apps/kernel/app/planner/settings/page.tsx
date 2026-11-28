@@ -54,6 +54,10 @@ export default function PlannerSettingsPage() {
           prayerCountry: settings.prayerCountry,
           prayerMethod: settings.prayerMethod,
           prayerAsrSchool: settings.prayerAsrSchool,
+          engineEnabled: settings.engineEnabled,
+          weekStart: settings.weekStart,
+          slackPercent: settings.slackPercent,
+          defaultTaskMinutes: settings.defaultTaskMinutes,
           preferredSessionMinutes: settings.preferredSessionMinutes,
           stretchEnabled: settings.stretchEnabled,
           stretchCapPercent: settings.stretchCapPercent,
@@ -131,13 +135,42 @@ export default function PlannerSettingsPage() {
 
           <section className="card space-y-4 p-5">
             <div>
+              <h2 className="text-base font-semibold text-zinc-100">Schedule engine</h2>
+              <p className="mt-1 text-xs text-zinc-500">Choose how Regenerate creates your schedule.</p>
+            </div>
+            <label className="flex items-start gap-3 rounded-xl border border-zinc-800 bg-zinc-950/40 p-3">
+              <input className="mt-1" type="checkbox" checked={settings.engineEnabled} onChange={(event) => update('engineEnabled', event.target.checked)} />
+              <span>
+                <span className="block text-sm text-zinc-200">Plan my day automatically</span>
+                <span className="mt-1 block text-xs text-zinc-500">When on, Regenerate on /schedule builds the day from your prayers, timetable and tracks without using Gemini. When off, the old AI schedule is used.</span>
+                <span className="mt-1 block text-xs text-amber-400">Turning this on replaces today&apos;s pending AI items on the next Regenerate. The confirmation dialog explains it.</span>
+              </span>
+            </label>
+          </section>
+
+          <section className="card space-y-4 p-5">
+            <div>
               <h2 className="text-base font-semibold text-zinc-100">Planning preferences</h2>
-              <p className="mt-1 text-xs text-zinc-500">Controls session lengths, breaks, and optional stretch sessions.</p>
+              <p className="mt-1 text-xs text-zinc-500">Controls week boundaries, session lengths, breaks, and optional stretch sessions.</p>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
+              <label>
+                <span className="label">Week starts on</span>
+                <select className="input" value={settings.weekStart} onChange={(event) => update('weekStart', Number(event.target.value))}>
+                  <option value={0}>Sunday</option>
+                  <option value={1}>Monday</option>
+                  <option value={2}>Tuesday</option>
+                  <option value={3}>Wednesday</option>
+                  <option value={4}>Thursday</option>
+                  <option value={5}>Friday</option>
+                  <option value={6}>Saturday</option>
+                </select>
+              </label>
+              <NumberInput label="Slack (% of free time)" value={settings.slackPercent} min={0} max={50} help="Share of free time left unplanned." onChange={(value) => update('slackPercent', value)} />
+              <NumberInput label="Default task duration (minutes)" value={settings.defaultTaskMinutes} min={5} max={240} help="Used when a task has no estimate." onChange={(value) => update('defaultTaskMinutes', value)} />
               <NumberInput label="Break between sessions (minutes)" value={settings.breakMinutes} min={0} max={180} onChange={(value) => update('breakMinutes', value)} />
               <NumberInput label="Minimum learning session (minutes)" value={settings.minSessionMinutes} min={1} max={1440} onChange={(value) => update('minSessionMinutes', value)} />
-              <NumberInput label="Preferred track session (minutes)" value={settings.preferredSessionMinutes} min={10} max={240} onChange={(value) => update('preferredSessionMinutes', value)} />
+              <NumberInput label="Preferred session length (minutes)" value={settings.preferredSessionMinutes} min={10} max={240} onChange={(value) => update('preferredSessionMinutes', value)} />
               <NumberInput label="Stretch cap (% of weekly target)" value={settings.stretchCapPercent} min={100} max={300} help="Limits each track’s weekly quota plus extras." onChange={(value) => update('stretchCapPercent', value)} />
               <NumberInput label="Maximum daily focus (minutes)" value={settings.maxDailyFocusMinutes} min={60} max={720} help="Caps planned task, quota, and extra focus minutes each day." onChange={(value) => update('maxDailyFocusMinutes', value)} />
             </div>

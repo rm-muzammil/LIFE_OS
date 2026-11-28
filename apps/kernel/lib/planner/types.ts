@@ -56,6 +56,7 @@ export interface PrayerTimes {
 export interface PrayerTimesResult extends PrayerTimes {
   source: PrayerSource;
   isFriday: boolean;
+  degraded: boolean;
 }
 
 export type PlannerBlockKind = 'prayer' | 'commitment' | 'sleep';
