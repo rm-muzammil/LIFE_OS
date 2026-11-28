@@ -13,6 +13,50 @@ import type { ScheduledTask } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
+const PRAYER_NAMES = ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'] as const;
+type PrayerName = (typeof PRAYER_NAMES)[number];
+
+function prayerNameForTask(task: ScheduledTask): PrayerName | null {
+  if (task.type !== 'prayer' && task.kind !== 'prayer') return null;
+  const label = task.timeLabel.trim().toLowerCase();
+  const prayerLabel = PRAYER_NAMES.find((name) => name === label);
+  if (prayerLabel) return prayerLabel;
+  const title = /^pray\s+(fajr|dhuhr|asr|maghrib|isha)$/i.exec(task.title.trim());
+  return title
+    ? PRAYER_NAMES.find((name) => name === title[1].toLowerCase()) ?? null
+    : null;
+}
+
+function getTaskPrayerTimes(tasks: ScheduledTask[]): Partial<Record<PrayerName, string>> {
+  const times: Partial<Record<PrayerName, string>> = {};
+  for (const task of tasks) {
+    const name = prayerNameForTask(task);
+    if (name && !times[name]) times[name] = task.time;
+  }
+  return times;
+}
+
+function getCurrentPrayerWindow(
+  prayerTimes: Partial<Record<PrayerName, string>>,
+  now: Date
+): string | null {
+  if (!PRAYER_NAMES.every((name) => prayerTimes[name])) return null;
+  const minute = now.getHours() * 60 + now.getMinutes();
+  const prayerMinutes = PRAYER_NAMES.map((name) => {
+    const [hour, mins] = prayerTimes[name]!.split(':').map(Number);
+    return hour * 60 + mins;
+  });
+  if (minute < prayerMinutes[0]) return 'Before Fajr';
+  for (let index = 0; index < prayerMinutes.length - 1; index += 1) {
+    if (minute < prayerMinutes[index + 1]) {
+      const current = PRAYER_NAMES[index];
+      const next = PRAYER_NAMES[index + 1];
+      return `${current[0].toUpperCase()}${current.slice(1)} → ${next[0].toUpperCase()}${next.slice(1)}`;
+    }
+  }
+  return 'After Isha';
+}
+
 export async function GET() {
   try {
     const userId = await getApiUserId();
@@ -53,6 +97,7 @@ export async function GET() {
     );
     const { visible, missed, upcoming, done, skipped, commitments } = computeVisibleTasks(tasks, now);
     const plannerMode = tasks.some((task) => task.source === 'planner');
+    const prayerTimes = getTaskPrayerTimes(tasks);
     const response: Record<string, unknown> = {
       date,
       exists: true,
@@ -64,6 +109,8 @@ export async function GET() {
       missed,
       upcoming,
       done,
+      prayerTimes,
+      currentPrayerWindow: getCurrentPrayerWindow(prayerTimes, now),
     };
 
     if (plannerMode) {
@@ -81,11 +128,6 @@ export async function GET() {
         )).orderBy(desc(chatMessages.createdAt)).limit(50),
         getPrayerTimesWithSource(userId, date),
       ]);
-      const prayerTimes = Object.fromEntries(
-        tasks
-          .filter((task) => task.kind === 'prayer')
-          .map((task) => [task.timeLabel.toLowerCase(), task.time])
-      );
       Object.assign(response, {
         plannerMode: true,
         skipped,
@@ -93,7 +135,6 @@ export async function GET() {
         notes: recentNotes.reverse(),
         prayerSource: prayerResult.lookupSource,
         degraded: prayerResult.degraded,
-        ...(Object.keys(prayerTimes).length === 5 ? { prayerTimes } : {}),
       });
     }
 

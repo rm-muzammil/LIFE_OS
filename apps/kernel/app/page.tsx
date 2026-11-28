@@ -3,6 +3,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import ScoreRing from '@/components/ScoreRing';
 import ProvinceCard from '@/components/ProvinceCard';
+import DashboardTodayCard from '@/components/DashboardTodayCard';
 import type { ProvinceWithMeta } from '@/lib/types';
 import { formatDatePKT } from '@/lib/time';
 import type { LifeScoreResult } from '@/lib/life-score';
@@ -76,6 +77,8 @@ export default function Dashboard() {
           ))}
         </div>
       </div>
+
+      <DashboardTodayCard onTicked={load} />
 
       {loading ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
