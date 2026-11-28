@@ -23,15 +23,6 @@ const DEFAULT_PRAYER_TIMES: PrayerTimesConfig = {
   isha: '21:00',
 };
 
-async function timedPlannerStep<T>(name: string, operation: () => Promise<T>): Promise<T> {
-  const startedAt = Date.now();
-  try {
-    return await operation();
-  } finally {
-    console.log(`[planner] ${name}: ${Date.now() - startedAt}ms`);
-  }
-}
-
 function isFridayPKT(d: Date): boolean {
   return d.getDay() === 5;
 }
@@ -83,10 +74,7 @@ export async function POST(req: NextRequest) {
   try {
     let plannerSettings: Awaited<ReturnType<typeof loadPlannerSettingsForUser>> | null = null;
     try {
-      plannerSettings = await timedPlannerStep(
-        'settings load',
-        () => loadPlannerSettingsForUser(userId)
-      );
+      plannerSettings = await loadPlannerSettingsForUser(userId);
     } catch (err) {
       console.error('scheduler/generate planner settings load failed', err);
     }
@@ -141,7 +129,7 @@ export async function POST(req: NextRequest) {
       }
       if (!result.tasks) throw new Error('Planner adapter returned no tasks without requiring confirmation');
 
-      await timedPlannerStep('schedule write', () => db
+      await db
         .insert(dailySchedule)
         .values({ userId, date, tasks: result.tasks, status: 'active', generationError: null })
         .onConflictDoUpdate({
@@ -152,7 +140,7 @@ export async function POST(req: NextRequest) {
             status: 'active',
             generationError: null,
           },
-        }));
+        });
 
       return NextResponse.json({
         date,
@@ -161,6 +149,11 @@ export async function POST(req: NextRequest) {
         engine: 'planner',
         prayerSource: result.prayerSource,
         degraded: result.degraded,
+        dropped: result.dropped.map(({ title, reason, remainingMinutes }) => ({
+          title,
+          reason,
+          minutes: remainingMinutes,
+        })),
       });
     }
 

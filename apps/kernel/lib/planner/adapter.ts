@@ -15,6 +15,7 @@ import {
   type FlexibleCandidate,
   getReplaceablePlannerEntryIds,
   type PlannerEngineSettings,
+  type DroppedPlanItem,
   type RoadmapTaskCandidate,
   type TrackCandidate,
 } from '@/lib/planner/engine';
@@ -64,31 +65,6 @@ type PlannerPrayerTimes = PrayerTimes & {
   lookupSource?: PrayerTimesLookupSource;
   degraded?: boolean;
 };
-
-async function timedPlannerStep<T>(
-  name: string,
-  operation: () => Promise<T>,
-  detail?: (result: T) => string
-): Promise<T> {
-  const startedAt = Date.now();
-  let suffix = '';
-  try {
-    const result = await operation();
-    if (detail) suffix = ` (${detail(result)})`;
-    return result;
-  } finally {
-    console.log(`[planner] ${name}${suffix}: ${Date.now() - startedAt}ms`);
-  }
-}
-
-function timedPlannerRun<T>(name: string, operation: () => T): T {
-  const startedAt = Date.now();
-  try {
-    return operation();
-  } finally {
-    console.log(`[planner] ${name}: ${Date.now() - startedAt}ms`);
-  }
-}
 
 export interface PlannerAdapterDependencies {
   getExistingTasks(userId: string, date: string): Promise<ScheduledTask[]>;
@@ -153,6 +129,7 @@ export interface PreparedPlannerSchedule {
   taskCount?: number;
   prayerSource: PrayerTimesLookupSource;
   degraded: boolean;
+  dropped: DroppedPlanItem[];
 }
 
 export interface PlannerSchedulePrayerTimesError {
@@ -546,15 +523,8 @@ export async function preparePlannerSchedule(
   if (!params.settings.engineEnabled) throw new Error('Planner engine is disabled');
 
   const [existing, prayers] = await Promise.all([
-    timedPlannerStep(
-      'existing tasks',
-      () => dependencies.getExistingTasks(params.userId, params.date)
-    ),
-    timedPlannerStep(
-      'prayer times lookup',
-      () => dependencies.getPrayerTimes(params.userId, params.date),
-      (result) => result.lookupSource ?? 'default'
-    ),
+    dependencies.getExistingTasks(params.userId, params.date),
+    dependencies.getPrayerTimes(params.userId, params.date),
   ]);
   const prayerSource = prayers.lookupSource ?? 'default';
   const degraded = prayers.degraded ?? false;
@@ -569,27 +539,18 @@ export async function preparePlannerSchedule(
   }
   const hasDuplicate = params.date === todayPKT() && hasLegacyAiPrayerDuplicate(existing, prayers);
   if (hasDuplicate && !params.confirmedReplaceAi) {
-    return { tasks: null, confirmationRequired: true, prayerSource, degraded };
+    return { tasks: null, confirmationRequired: true, prayerSource, degraded, dropped: [] };
   }
 
   const weekOffset = (weekdayForDate(params.date) - params.settings.weekStart + 7) % 7;
   const weekStartDate = addCalendarDays(params.date, -weekOffset);
   const [commitments, exceptions, tracks, roadmapTasks, provinceRows, history] = await Promise.all([
-    timedPlannerStep('commitments', () => dependencies.listCommitments(params.userId)),
-    timedPlannerStep(
-      'commitment exceptions',
-      () => dependencies.listCommitmentExceptions(params.userId, params.date)
-    ),
-    timedPlannerStep('tracks', () => dependencies.listTracks(params.userId)),
-    timedPlannerStep(
-      'due roadmap tasks',
-      () => dependencies.listDueRoadmapTasks(params.userId, params.date)
-    ),
-    timedPlannerStep('province rows', () => dependencies.listProvinceRows(params.userId)),
-    timedPlannerStep(
-      'history',
-      () => dependencies.listScheduleHistory(params.userId, weekStartDate, params.date)
-    ),
+    dependencies.listCommitments(params.userId),
+    dependencies.listCommitmentExceptions(params.userId, params.date),
+    dependencies.listTracks(params.userId),
+    dependencies.listDueRoadmapTasks(params.userId, params.date),
+    dependencies.listProvinceRows(params.userId),
+    dependencies.listScheduleHistory(params.userId, weekStartDate, params.date),
   ]);
   const cancelledIds = new Set(exceptions.map((exception) => exception.commitmentId));
   const fixedBlocks = buildFixedBlocks({
@@ -607,7 +568,7 @@ export async function preparePlannerSchedule(
   const activeTracks = tracks.filter((track) => track.active);
   const roadmapById = new Map(roadmapTasks.map((task) => [task.id, task]));
   const tracksById = new Map(activeTracks.map((track) => [track.id, track]));
-  const plan = timedPlannerRun('engine run', () => buildPlannerPlan({
+  const plan = buildPlannerPlan({
     date: params.date,
     nowMinute,
     settings: toEngineSettings(params.settings),
@@ -626,7 +587,7 @@ export async function preparePlannerSchedule(
     })),
     trackMinutesDone: trackMinutesDone(history),
     flexibleItems: flexible.candidates,
-  }));
+  });
 
   const planned = [
     ...prayerTasks(params.date, params.settings, prayers),
@@ -642,7 +603,14 @@ export async function preparePlannerSchedule(
     now: params.now,
     replaceLegacyAi: hasDuplicate && Boolean(params.confirmedReplaceAi),
   });
-  return { tasks, confirmationRequired: false, taskCount: tasks.length, prayerSource, degraded };
+  return {
+    tasks,
+    confirmationRequired: false,
+    taskCount: tasks.length,
+    prayerSource,
+    degraded,
+    dropped: plan.dropped,
+  };
 }
 
 export type RoadmapScheduleSyncAction = 'done' | 'skipped' | 'deleted';

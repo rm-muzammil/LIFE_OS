@@ -8,6 +8,7 @@ import type { ScheduledTask } from '@/lib/types';
 interface TodayResponse {
   date: string;
   exists: boolean;
+  tasks?: ScheduledTask[];
   generationError?: string | null;
   generatedAt?: string;
   plannerMode?: boolean;
@@ -22,6 +23,25 @@ interface TodayResponse {
   notes?: { id: string; date: string; role: string; content: string }[];
   prayerTimes?: { fajr: string; dhuhr: string; asr: string; maghrib: string; isha: string };
 }
+
+type DroppedScheduleItem = {
+  title: string;
+  reason: 'no-gap' | 'daily-cap' | 'focus-cap' | 'overbooked';
+  minutes: number;
+};
+
+interface GenerateResponse {
+  confirmationRequired?: boolean;
+  prompt?: string;
+  dropped?: DroppedScheduleItem[];
+}
+
+const DROP_REASON_LABELS: Record<DroppedScheduleItem['reason'], string> = {
+  'no-gap': 'No gap',
+  'daily-cap': 'Daily cap',
+  'focus-cap': 'Focus cap',
+  overbooked: 'Overbooked',
+};
 
 function groupByWindow(
   tasks: ScheduledTask[],
@@ -84,6 +104,7 @@ export default function SchedulePage() {
   const [data, setData] = useState<TodayResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [regenerating, setRegenerating] = useState(false);
+  const [dropped, setDropped] = useState<DroppedScheduleItem[]>([]);
   const [notes, setNotes] = useState('');
   const [savingNotes, setSavingNotes] = useState(false);
 
@@ -124,16 +145,18 @@ export default function SchedulePage() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ force: true, mode }),
     });
-    const result = await response.json() as { confirmationRequired?: boolean; prompt?: string };
+    let result = await response.json() as GenerateResponse;
     if (result.confirmationRequired && window.confirm(
       result.prompt ?? "Replace today's pending AI items with the planner's plan?"
     )) {
-      await fetch('/api/scheduler/generate', {
+      const confirmedResponse = await fetch('/api/scheduler/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ force: true, mode, confirmedReplaceAi: true }),
       });
+      result = await confirmedResponse.json() as GenerateResponse;
     }
+    setDropped(result.dropped ?? []);
     await load();
     setRegenerating(false);
   }
@@ -163,6 +186,13 @@ export default function SchedulePage() {
     ? [...data.visible, ...data.upcoming, ...(data.commitments ?? [])]
     : [];
   const windows = groupByWindow(allActive, data?.plannerMode ? data.prayerTimes : undefined);
+  const noTrackOrRoadmapTasks = Boolean(
+    data?.plannerMode &&
+    data.tasks &&
+    !data.tasks.some((task) =>
+      task.source === 'planner' && (task.kind === 'track' || task.kind === 'roadmap')
+    )
+  );
   const now = new Date();
 
   return (
@@ -192,6 +222,30 @@ export default function SchedulePage() {
           </button>
         )}
       </div>
+
+      {!loading && data?.plannerMode && (dropped.length > 0 || noTrackOrRoadmapTasks) && (
+        <div className="mb-6">
+          {dropped.length > 0 && (
+            <details className="rounded-lg border border-zinc-900 bg-zinc-900/40 px-4 py-2">
+              <summary className="cursor-pointer text-xs font-medium text-zinc-400">
+                Not scheduled today ({dropped.length})
+              </summary>
+              <ul className="mt-2 space-y-1">
+                {dropped.map((item, index) => (
+                  <li key={`${item.title}-${index}`} className="text-xs text-zinc-500">
+                    {item.title} — {DROP_REASON_LABELS[item.reason]} ({item.minutes} min)
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {noTrackOrRoadmapTasks && (
+            <p className="mt-2 text-xs text-zinc-500">
+              Check Planner &gt; Tracks and your roadmap due dates.
+            </p>
+          )}
+        </div>
+      )}
 
       {loading && <p className="text-sm text-zinc-600">Loading...</p>}
 
