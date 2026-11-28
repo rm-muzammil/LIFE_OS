@@ -44,6 +44,35 @@ export interface PlannerPrayerTimesResult extends PrayerTimesResult {
   lookupSource: PrayerTimesLookupSource;
 }
 
+const PRAYER_OFFSET_SETTINGS = {
+  fajr: 'fajrOffsetMinutes',
+  dhuhr: 'dhuhrOffsetMinutes',
+  asr: 'asrOffsetMinutes',
+  maghrib: 'maghribOffsetMinutes',
+  isha: 'ishaOffsetMinutes',
+} as const;
+
+function formatClampedMinutes(minutes: number): string {
+  const clamped = Math.min(1439, Math.max(0, minutes));
+  return `${String(Math.floor(clamped / 60)).padStart(2, '0')}:${String(clamped % 60).padStart(2, '0')}`;
+}
+
+export function applyPrayerOffsets(
+  times: PrayerTimes,
+  settings: PlannerSettings
+): { times: PrayerTimes; adjusted: boolean } {
+  const adjustedTimes = { ...times };
+  let adjusted = false;
+  for (const key of PRAYER_KEYS) {
+    const [hour, minute] = times[key].split(':').map(Number);
+    const offset = settings[PRAYER_OFFSET_SETTINGS[key]];
+    const value = formatClampedMinutes(hour * 60 + minute + offset);
+    adjustedTimes[key] = value;
+    adjusted ||= value !== times[key];
+  }
+  return { times: adjustedTimes, adjusted };
+}
+
 export interface PrayerTimesDependencies {
   getSettings(userId: string): Promise<PlannerSettings>;
   getCached(userId: string, date: string): Promise<{
@@ -206,8 +235,10 @@ export async function getPrayerTimesWithSource(
   if (!isPlannerDate(date)) {
     return {
       ...DEFAULT_PRAYER_TIMES,
+      calculatedTimes: DEFAULT_PRAYER_TIMES,
       source: 'default',
       lookupSource: 'default',
+      adjusted: false,
       isFriday: false,
       degraded: false,
     };
@@ -260,10 +291,16 @@ export async function getPrayerTimesWithSource(
     }
   }
 
+  const calculatedTimes = chosen.times;
+  const autoAdjusted = chosen.source === 'auto'
+    ? applyPrayerOffsets(calculatedTimes, settings)
+    : { times: calculatedTimes, adjusted: false };
   return {
-    ...chosen.times,
+    ...autoAdjusted.times,
+    calculatedTimes,
     source: chosen.source,
     lookupSource,
+    adjusted: autoAdjusted.adjusted,
     isFriday: isFriday(date),
     degraded: degraded || chosen.degraded,
   };

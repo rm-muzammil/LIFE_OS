@@ -850,6 +850,11 @@ export const plannerSettings = pgTable('planner_settings', {
   prayerCountry: text('prayer_country'),
   prayerMethod: integer('prayer_method').notNull().default(1),
   prayerAsrSchool: smallint('prayer_asr_school').notNull().default(1),
+  fajrOffsetMinutes: smallint('fajr_offset_minutes').notNull().default(0),
+  dhuhrOffsetMinutes: smallint('dhuhr_offset_minutes').notNull().default(0),
+  asrOffsetMinutes: smallint('asr_offset_minutes').notNull().default(0),
+  maghribOffsetMinutes: smallint('maghrib_offset_minutes').notNull().default(0),
+  ishaOffsetMinutes: smallint('isha_offset_minutes').notNull().default(0),
   engineEnabled: boolean('engine_enabled').notNull().default(false),
   weekStart: smallint('week_start').notNull().default(1),
   slackPercent: smallint('slack_percent').notNull().default(15),
@@ -895,6 +900,26 @@ export const plannerSettings = pgTable('planner_settings', {
   prayerAsrSchoolCheck: check(
     'planner_settings_prayer_asr_school_check',
     sql`${table.prayerAsrSchool} IN (0, 1)`
+  ),
+  fajrOffsetMinutesCheck: check(
+    'planner_settings_fajr_offset_minutes_check',
+    sql`${table.fajrOffsetMinutes} BETWEEN -60 AND 60`
+  ),
+  dhuhrOffsetMinutesCheck: check(
+    'planner_settings_dhuhr_offset_minutes_check',
+    sql`${table.dhuhrOffsetMinutes} BETWEEN -60 AND 60`
+  ),
+  asrOffsetMinutesCheck: check(
+    'planner_settings_asr_offset_minutes_check',
+    sql`${table.asrOffsetMinutes} BETWEEN -60 AND 60`
+  ),
+  maghribOffsetMinutesCheck: check(
+    'planner_settings_maghrib_offset_minutes_check',
+    sql`${table.maghribOffsetMinutes} BETWEEN -60 AND 60`
+  ),
+  ishaOffsetMinutesCheck: check(
+    'planner_settings_isha_offset_minutes_check',
+    sql`${table.ishaOffsetMinutes} BETWEEN -60 AND 60`
   ),
   weekStartCheck: check(
     'planner_settings_week_start_check',
