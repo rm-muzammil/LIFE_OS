@@ -6,12 +6,35 @@ import { todayPKT, nowPKT } from '@/lib/time';
 import { rescheduleTask } from '@/lib/scheduler';
 import { syncPlannerTaskToRoadmap } from '@/lib/planner/adapter';
 import { getApiUserId } from '@/lib/auth';
+import { getDailyLog, defaultDailyLog, saveDailyLog } from '@/lib/faith/daily-log';
+import {
+  mapScheduledTaskToFaithChanges,
+  prepareFaithDailyLogUpdate,
+  prepareScheduledTaskStatus,
+} from '@/lib/faith/schedule-link';
+import { refreshInternalProvince } from '@/lib/internal-provinces';
+import type { FaithDailyLogInput } from '@/lib/faith/daily-log';
 import type { ScheduledTask, TaskStatus } from '@/lib/types';
+import type { FaithDailyLog } from '@/db/schema';
 
 export const dynamic = 'force-dynamic';
 
 interface PatchBody {
   status: TaskStatus;
+}
+
+function toDailyLogInput(row: FaithDailyLog | null, date: string): FaithDailyLogInput {
+  if (!row) return defaultDailyLog(date);
+  const {
+    id: _id,
+    userId: _userId,
+    finalScore: _finalScore,
+    rawScore: _rawScore,
+    createdAt: _createdAt,
+    updatedAt: _updatedAt,
+    ...input
+  } = row;
+  return input;
 }
 
 export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
@@ -44,14 +67,17 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     if (task.locked || task.kind === 'commitment') {
       return NextResponse.json({ error: 'This schedule item is not actionable' }, { status: 409 });
     }
+    const now = nowPKT();
     let updated: ScheduledTask;
 
     if (body.status === 'missed' && task.type !== 'prayer') {
       // Non-prayer misses get rescheduled per spec rule 5, not left as "missed".
-      updated = rescheduleTask(task, nowPKT());
+      updated = rescheduleTask(task, now);
     } else {
-      updated = { ...task, status: body.status };
+      updated = prepareScheduledTaskStatus(task, body.status, now);
     }
+    const faithChanges = mapScheduledTaskToFaithChanges(task);
+    const undoingDone = body.status === 'pending' && task.status === 'done';
 
     const newTasks = [...tasks];
     newTasks[idx] = updated;
@@ -60,6 +86,28 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       .update(dailySchedule)
       .set({ tasks: newTasks })
       .where(and(eq(dailySchedule.userId, userId), eq(dailySchedule.date, date)));
+
+    let faithSync: 'ok' | 'failed' | 'n/a' = 'n/a';
+    if (faithChanges && (body.status === 'done' || undoingDone)) {
+      faithSync = 'ok';
+      try {
+        const input = toDailyLogInput(await getDailyLog(userId, date), date);
+        const sync = prepareFaithDailyLogUpdate(task, updated, input, body.status);
+        if (JSON.stringify(sync.task) !== JSON.stringify(updated)) {
+          updated = sync.task;
+          newTasks[idx] = updated;
+          await db
+            .update(dailySchedule)
+            .set({ tasks: newTasks })
+            .where(and(eq(dailySchedule.userId, userId), eq(dailySchedule.date, date)));
+        }
+        if (sync.shouldSync) await saveDailyLog(userId, sync.input);
+        await refreshInternalProvince(userId, 'faith');
+      } catch {
+        faithSync = 'failed';
+        console.error('scheduler/tasks PATCH Faith sync failed');
+      }
+    }
 
     if (
       task.source === 'planner' &&
@@ -73,7 +121,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       }
     }
 
-    return NextResponse.json({ task: updated });
+    return NextResponse.json({ task: updated, faithSync });
   } catch (err) {
     console.error('scheduler/tasks PATCH error', err);
     return NextResponse.json({ error: 'Internal error' }, { status: 500 });

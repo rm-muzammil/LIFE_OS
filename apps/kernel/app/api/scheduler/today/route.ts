@@ -7,6 +7,8 @@ import { computeVisibleTasks, sweepMissedPrayers } from '@/lib/scheduler';
 import { addCalendarDays } from '@/lib/planner/time';
 import { getPrayerTimesWithSource } from '@/lib/planner/prayer';
 import { getApiUserId } from '@/lib/auth';
+import { getDailyLog } from '@/lib/faith/daily-log';
+import { isFaithScheduleTaskDone } from '@/lib/faith/schedule-link';
 import type { ScheduledTask } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -44,6 +46,11 @@ export async function GET() {
         .where(and(eq(dailySchedule.userId, userId), eq(dailySchedule.date, date)));
     }
 
+    const storedTasks = tasks;
+    const faithLog = await getDailyLog(userId, date);
+    tasks = storedTasks.map((task) =>
+      isFaithScheduleTaskDone(task, faithLog) ? { ...task, status: 'done' as const } : task
+    );
     const { visible, missed, upcoming, done, skipped, commitments } = computeVisibleTasks(tasks, now);
     const plannerMode = tasks.some((task) => task.source === 'planner');
     const response: Record<string, unknown> = {
