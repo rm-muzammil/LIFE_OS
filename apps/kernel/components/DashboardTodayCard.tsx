@@ -7,6 +7,7 @@ import type { ScheduledTask, TaskStatus } from '@/lib/types';
 interface TodayResponse {
   exists: boolean;
   visible?: ScheduledTask[];
+  done?: ScheduledTask[];
   currentPrayerWindow?: string | null;
 }
 
@@ -18,12 +19,14 @@ interface GenerateResponse {
 export default function DashboardTodayCard({ onTicked }: { onTicked: () => Promise<void> }) {
   const [data, setData] = useState<TodayResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
   const [actionId, setActionId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [faithSyncWarning, setFaithSyncWarning] = useState(false);
 
   const load = useCallback(async () => {
+    setRefreshing(true);
     try {
       const response = await fetch('/api/scheduler/today', { cache: 'no-store' });
       const result = await response.json() as TodayResponse & { error?: string };
@@ -34,6 +37,7 @@ export default function DashboardTodayCard({ onTicked }: { onTicked: () => Promi
       setError(cause instanceof Error ? cause.message : 'Unable to load today’s schedule.');
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, []);
 
@@ -84,7 +88,10 @@ export default function DashboardTodayCard({ onTicked }: { onTicked: () => Promi
     }
   }
 
-  async function updateTask(id: string, status: Extract<TaskStatus, 'done' | 'skipped'>) {
+  async function updateTask(
+    id: string,
+    status: Extract<TaskStatus, 'done' | 'pending' | 'skipped'>
+  ) {
     setActionId(id);
     setError(null);
     setFaithSyncWarning(false);
@@ -96,17 +103,24 @@ export default function DashboardTodayCard({ onTicked }: { onTicked: () => Promi
       });
       const result = await response.json() as { error?: string; faithSync?: string };
       if (!response.ok) throw new Error(result.error ?? 'Unable to update this schedule item.');
-      setFaithSyncWarning(status === 'done' && result.faithSync === 'failed');
-      await load();
-      if (status === 'done') await onTicked();
+      setFaithSyncWarning(result.faithSync === 'failed');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Unable to update this schedule item.');
     } finally {
-      setActionId(null);
+      try {
+        await load();
+        await onTicked();
+      } catch {
+        setError('The schedule was updated, but dashboard scores could not be refreshed.');
+      } finally {
+        setActionId(null);
+      }
     }
   }
 
   const visible = data?.visible ?? [];
+  const done = data?.done ?? [];
+  const controlsDisabled = loading || refreshing || regenerating || actionId !== null;
 
   return (
     <section aria-label="Today" className="card space-y-4 p-5">
@@ -121,7 +135,7 @@ export default function DashboardTodayCard({ onTicked }: { onTicked: () => Promi
           <button
             type="button"
             onClick={() => void generate()}
-            disabled={regenerating}
+            disabled={controlsDisabled}
             className="flex items-center gap-1.5 rounded-lg border border-zinc-800 px-2.5 py-1.5 text-xs text-zinc-400 hover:text-zinc-100 disabled:opacity-50"
           >
             {regenerating
@@ -146,7 +160,7 @@ export default function DashboardTodayCard({ onTicked }: { onTicked: () => Promi
           <button
             type="button"
             onClick={() => void generate()}
-            disabled={regenerating}
+            disabled={controlsDisabled}
             className="btn-primary inline-flex items-center gap-2"
           >
             {regenerating && <Loader2 size={14} className="animate-spin" />}
@@ -177,7 +191,7 @@ export default function DashboardTodayCard({ onTicked }: { onTicked: () => Promi
                   <button
                     type="button"
                     onClick={() => void updateTask(task.id, 'done')}
-                    disabled={actionId !== null}
+                    disabled={controlsDisabled}
                     className="flex items-center gap-1 rounded-lg bg-brand-500 px-2.5 py-1.5 text-xs font-medium text-zinc-950 disabled:opacity-50"
                   >
                     {actionId === task.id ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}
@@ -186,7 +200,7 @@ export default function DashboardTodayCard({ onTicked }: { onTicked: () => Promi
                   <button
                     type="button"
                     onClick={() => void updateTask(task.id, 'skipped')}
-                    disabled={actionId !== null}
+                    disabled={controlsDisabled}
                     className="rounded-lg border border-zinc-800 px-2.5 py-1.5 text-xs text-zinc-400 hover:text-zinc-100 disabled:opacity-50"
                   >
                     Skip
@@ -196,6 +210,31 @@ export default function DashboardTodayCard({ onTicked }: { onTicked: () => Promi
             </li>
           ))}
         </ul>
+      )}
+
+      {!loading && done.length > 0 && (
+        <details className="rounded-xl border border-zinc-800">
+          <summary className="cursor-pointer px-3 py-2 text-xs font-medium text-zinc-500">
+            Completed today ({done.length})
+          </summary>
+          <ul className="space-y-2 border-t border-zinc-800 p-3">
+            {done.map((task) => (
+              <li key={task.id} className="flex items-center gap-3">
+                <span className="min-w-0 flex-1 truncate text-sm text-zinc-500">{task.title}</span>
+                {!task.locked && task.kind !== 'commitment' && (
+                  <button
+                    type="button"
+                    onClick={() => void updateTask(task.id, 'pending')}
+                    disabled={controlsDisabled}
+                    className="rounded-lg border border-zinc-800 px-2.5 py-1.5 text-xs text-zinc-400 hover:text-zinc-100 disabled:opacity-50"
+                  >
+                    Undo
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
     </section>
   );

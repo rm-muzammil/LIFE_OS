@@ -21,7 +21,7 @@ interface TodayResponse {
   skipped?: ScheduledTask[];
   commitments?: ScheduledTask[];
   notes?: { id: string; date: string; role: string; content: string }[];
-  prayerTimes?: { fajr: string; dhuhr: string; asr: string; maghrib: string; isha: string };
+  prayerTimes: Partial<Record<'fajr' | 'dhuhr' | 'asr' | 'maghrib' | 'isha', string>>;
 }
 
 type DroppedScheduleItem = {
@@ -59,19 +59,25 @@ function groupByWindow(
     const [h, m] = t.split(':').map(Number);
     return h * 60 + m;
   };
+  const completePrayerTimes = prayerTimes &&
+    ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'].every((name) =>
+      typeof prayerTimes[name as keyof NonNullable<TodayResponse['prayerTimes']>] === 'string'
+    )
+    ? prayerTimes as Record<'fajr' | 'dhuhr' | 'asr' | 'maghrib' | 'isha', string>
+    : null;
   for (const task of tasks) {
     const time = task.startTime ?? task.time;
     const minute = toMin(time);
-    const label = prayerTimes
-      ? minute < toMin(prayerTimes.fajr)
+    const label = completePrayerTimes
+      ? minute < toMin(completePrayerTimes.fajr)
         ? 'Before Fajr'
-        : minute < toMin(prayerTimes.dhuhr)
+        : minute < toMin(completePrayerTimes.dhuhr)
           ? 'Fajr → Dhuhr'
-          : minute < toMin(prayerTimes.asr)
+          : minute < toMin(completePrayerTimes.asr)
             ? 'Dhuhr → Asr'
-            : minute < toMin(prayerTimes.maghrib)
+            : minute < toMin(completePrayerTimes.maghrib)
               ? 'Asr → Maghrib'
-              : minute < toMin(prayerTimes.isha)
+              : minute < toMin(completePrayerTimes.isha)
                 ? 'Maghrib → Isha'
                 : 'After Isha'
       : task.timeLabel.includes('Fajr')
@@ -90,7 +96,7 @@ function groupByWindow(
     const bucket = windows.find((w) => w.label === label) ?? windows[windows.length - 1];
     bucket.tasks.push(task);
   }
-  if (prayerTimes) {
+  if (completePrayerTimes) {
     for (const window of windows) {
       window.tasks.sort((first, second) =>
         toMin(first.startTime ?? first.time) - toMin(second.startTime ?? second.time)
@@ -166,6 +172,15 @@ export default function SchedulePage() {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status: 'skipped' }),
+    });
+    await load();
+  }
+
+  async function undoDone(id: string) {
+    await fetch(`/api/scheduler/tasks/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'pending' }),
     });
     await load();
   }
@@ -302,7 +317,7 @@ export default function SchedulePage() {
           <p className="text-xs font-medium text-zinc-700 mb-2">Done</p>
           <div className="space-y-2">
             {data.done.map((t) => (
-              <TaskCard key={t.id} task={t} onMarkDone={markDone} />
+              <TaskCard key={t.id} task={t} onMarkDone={markDone} onUndo={undoDone} />
             ))}
           </div>
         </div>

@@ -57,6 +57,8 @@ function getCurrentPrayerWindow(
   return 'After Isha';
 }
 
+// `prayerTimes` is always present as a partial map; it can be empty when
+// today's schedule has no prayer entries, in which case currentPrayerWindow is null.
 export async function GET() {
   try {
     const userId = await getApiUserId();
@@ -71,7 +73,17 @@ export async function GET() {
 
     if (!rows[0]) {
       return NextResponse.json(
-        { date, exists: false, tasks: [], visible: [], missed: [], upcoming: [], done: [] },
+        {
+          date,
+          exists: false,
+          tasks: [],
+          visible: [],
+          missed: [],
+          upcoming: [],
+          done: [],
+          prayerTimes: {},
+          currentPrayerWindow: null,
+        },
         { headers: { 'Cache-Control': 'no-store, must-revalidate' } }
       );
     }

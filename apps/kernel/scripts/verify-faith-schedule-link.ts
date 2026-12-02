@@ -4,6 +4,7 @@ import {
   mapScheduledTaskToFaithChanges,
   prepareFaithDailyLogUpdate,
   prepareScheduledTaskStatus,
+  resolvePrayerOnTimeUntil,
 } from '@/lib/faith/schedule-link';
 import type { FaithDailyLogInput } from '@/lib/faith/daily-log';
 import type { ScheduledTask } from '@/lib/types';
@@ -91,16 +92,62 @@ for (const mapping of mappings) {
   console.log(`PASS mapping: ${mapping.task.title}`);
 }
 
+const prayerTimes = {
+  fajr: '05:20',
+  dhuhr: '12:00',
+  asr: '15:30',
+  maghrib: '18:00',
+  isha: '19:30',
+};
+const prayerCases = [
+  { name: 'Fajr', start: '05:20', inside: '06:39', outside: '06:40' },
+  { name: 'Dhuhr', start: '12:00', inside: '15:29', outside: '15:30' },
+  { name: 'Asr', start: '15:30', inside: '17:59', outside: '18:00' },
+  { name: 'Maghrib', start: '18:00', inside: '19:29', outside: '19:30' },
+  { name: 'Isha', start: '19:30', inside: '23:58', outside: '23:59' },
+] as const;
+function atTime(value: string): Date {
+  const [hour, minute] = value.split(':').map(Number);
+  return new Date(2026, 10, 29, hour, minute);
+}
+for (const item of prayerCases) {
+  const prayer = task(`Pray ${item.name}`, {
+    type: 'prayer',
+    kind: 'prayer',
+    time: item.start,
+  });
+  assert.equal(resolvePrayerOnTimeUntil(item.name, prayerTimes), item.name === 'Fajr' ? '06:40' :
+    item.name === 'Dhuhr' ? prayerTimes.asr :
+      item.name === 'Asr' ? prayerTimes.maghrib :
+        item.name === 'Maghrib' ? prayerTimes.isha : '23:59');
+  const inside = prepareScheduledTaskStatus(prayer, 'done', atTime(item.inside), false, prayerTimes);
+  const outside = prepareScheduledTaskStatus(prayer, 'done', atTime(item.outside), false, prayerTimes);
+  assert.equal(inside.onTimeCounted, true, `${item.name} just inside its on-time window counts`);
+  assert.equal(outside.onTimeCounted, undefined, `${item.name} at its cutoff does not count`);
+  console.log(`PASS on_time window: ${item.name}`);
+}
+assert.equal(
+  resolvePrayerOnTimeUntil('Fajr', { ...prayerTimes, fajr: '05:35' }),
+  '06:55',
+  'Fajr on-time cutoff follows the adjusted prayer time'
+);
+assert.equal(
+  resolvePrayerOnTimeUntil('Dhuhr', { ...prayerTimes, asr: '15:45' }),
+  '15:45',
+  'Dhuhr on-time cutoff follows adjusted Asr'
+);
+console.log('PASS on_time cutoffs use offset-adjusted prayer times');
+
 const prayer = task('Pray Fajr', {
   type: 'prayer',
   kind: 'prayer',
-  hideAfter: '12:00',
+  time: '05:20',
+  onTimeUntil: '06:40',
 });
-const insideWindow = prepareScheduledTaskStatus(prayer, 'done', new Date(2026, 10, 29, 11, 59));
-const outsideWindow = prepareScheduledTaskStatus(prayer, 'done', new Date(2026, 10, 29, 12, 0));
+const insideWindow = prepareScheduledTaskStatus(prayer, 'done', atTime('06:39'));
+const outsideWindow = prepareScheduledTaskStatus(prayer, 'done', atTime('06:40'));
 assert.equal(insideWindow.onTimeCounted, true);
 assert.equal(outsideWindow.onTimeCounted, undefined);
-console.log('PASS on_time counts only before hideAfter');
 
 const prayerLog = blankLog();
 prayerLog.onTime = 2;
@@ -116,7 +163,7 @@ assert.equal(completedPrayer.input.onTime, 3);
 const duplicateDoneTask = prepareScheduledTaskStatus(
   completedPrayer.task,
   'done',
-  new Date(2026, 10, 29, 11, 59)
+  atTime('06:39')
 );
 const duplicateDone = prepareFaithDailyLogUpdate(
   completedPrayer.task,
@@ -130,7 +177,7 @@ console.log('PASS double tick is idempotent');
 const pendingPrayer = prepareScheduledTaskStatus(
   completedPrayer.task,
   'pending',
-  new Date(2026, 10, 29, 12, 1)
+  atTime('06:41')
 );
 const undonePrayer = prepareFaithDailyLogUpdate(
   completedPrayer.task,
@@ -149,6 +196,58 @@ const repeatedUndo = prepareFaithDailyLogUpdate(
 assert.equal(repeatedUndo.shouldSync, false);
 assert.equal(repeatedUndo.input.onTime, 2);
 console.log('PASS undo reverses flags and on_time exactly once');
+
+const faithOnlyPrayer = task('Pray Fajr', {
+  type: 'prayer',
+  time: '05:20',
+  onTimeUntil: '06:40',
+});
+const faithOnlyLog = blankLog();
+faithOnlyLog.fajr = true;
+assert.equal(isFaithScheduleTaskDone(faithOnlyPrayer, faithOnlyLog), true);
+const faithOnlyPending = prepareScheduledTaskStatus(
+  faithOnlyPrayer,
+  'pending',
+  atTime('07:00'),
+  true
+);
+const faithOnlyUndo = prepareFaithDailyLogUpdate(
+  faithOnlyPrayer,
+  faithOnlyPending,
+  faithOnlyLog,
+  'pending',
+  true
+);
+assert.equal(faithOnlyUndo.input.fajr, false);
+assert.equal(faithOnlyUndo.shouldSync, true);
+console.log('PASS a Faith-only completion can be undone from the schedule');
+
+const skippedFaithLog = blankLog();
+skippedFaithLog.surahMulk = true;
+const doneMulk = task('Surah Al-Mulk', {
+  status: 'done',
+  faithSyncPrevious: { surahMulk: false },
+});
+const skippedMulk = prepareScheduledTaskStatus(doneMulk, 'skipped', atTime('12:00'), true);
+const reversedSkippedMulk = prepareFaithDailyLogUpdate(
+  doneMulk,
+  skippedMulk,
+  skippedFaithLog,
+  'skipped',
+  true
+);
+assert.equal(skippedMulk.status, 'skipped');
+assert.equal(reversedSkippedMulk.input.surahMulk, false);
+const secondUndo = prepareFaithDailyLogUpdate(
+  skippedMulk,
+  prepareScheduledTaskStatus(skippedMulk, 'pending', atTime('12:01'), false),
+  reversedSkippedMulk.input,
+  'pending',
+  false
+);
+assert.equal(secondUndo.shouldSync, false);
+assert.equal(secondUndo.input.surahMulk, false);
+console.log('PASS done to skipped reverses flags; repeated undo is idempotent');
 
 const study = task('Islamic study', { plannedMinutes: 30 });
 const studyLog = blankLog();
@@ -174,6 +273,18 @@ const undoneStudy = prepareFaithDailyLogUpdate(
   'pending'
 );
 assert.equal(undoneStudy.input.islamicStudyMinutes, 10);
+const overlayStudyLog = blankLog();
+overlayStudyLog.islamicStudyMinutes = 30;
+const overlayStudyTask = task('Islamic study', { plannedMinutes: 30 });
+assert.equal(isFaithScheduleTaskDone(overlayStudyTask, overlayStudyLog), true);
+const undoOverlayStudy = prepareFaithDailyLogUpdate(
+  overlayStudyTask,
+  prepareScheduledTaskStatus(overlayStudyTask, 'pending', atTime('12:02'), true),
+  overlayStudyLog,
+  'pending',
+  true
+);
+assert.equal(undoOverlayStudy.input.islamicStudyMinutes, 0);
 console.log('PASS study minutes use max and undo restores the prior value');
 
 const completedMulk = task('Surah Al-Mulk');

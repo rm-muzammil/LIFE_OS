@@ -8,13 +8,16 @@ import { syncPlannerTaskToRoadmap } from '@/lib/planner/adapter';
 import { getApiUserId } from '@/lib/auth';
 import { getDailyLog, defaultDailyLog, saveDailyLog } from '@/lib/faith/daily-log';
 import {
+  isFaithScheduleTaskDone,
+  isPrayerScheduleTask,
   mapScheduledTaskToFaithChanges,
   prepareFaithDailyLogUpdate,
   prepareScheduledTaskStatus,
 } from '@/lib/faith/schedule-link';
+import { getPrayerTimesWithSource } from '@/lib/planner/prayer';
 import { refreshInternalProvince } from '@/lib/internal-provinces';
 import type { FaithDailyLogInput } from '@/lib/faith/daily-log';
-import type { ScheduledTask, TaskStatus } from '@/lib/types';
+import type { PrayerTimesConfig, ScheduledTask, TaskStatus } from '@/lib/types';
 import type { FaithDailyLog } from '@/db/schema';
 
 export const dynamic = 'force-dynamic';
@@ -68,16 +71,44 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       return NextResponse.json({ error: 'This schedule item is not actionable' }, { status: 409 });
     }
     const now = nowPKT();
-    let updated: ScheduledTask;
-
-    if (body.status === 'missed' && task.type !== 'prayer') {
-      // Non-prayer misses get rescheduled per spec rule 5, not left as "missed".
-      updated = rescheduleTask(task, now);
-    } else {
-      updated = prepareScheduledTaskStatus(task, body.status, now);
-    }
     const faithChanges = mapScheduledTaskToFaithChanges(task);
-    const undoingDone = body.status === 'pending' && task.status === 'done';
+    let faithLog: FaithDailyLog | null = null;
+    let faithLogReadFailed = false;
+    const statusCanChangeFaith = body.status === 'done' ||
+      body.status === 'pending' ||
+      body.status === 'skipped' ||
+      body.status === 'missed';
+    if (faithChanges && statusCanChangeFaith) {
+      try {
+        faithLog = await getDailyLog(userId, date);
+      } catch {
+        faithLogReadFailed = true;
+        console.error('scheduler/tasks PATCH Faith log lookup failed');
+      }
+    }
+    const currentlyDone = task.status === 'done' || isFaithScheduleTaskDone(task, faithLog);
+    const undoingDone =
+      currentlyDone &&
+      (body.status === 'pending' || body.status === 'skipped' || body.status === 'missed');
+    let prayerTimes: PrayerTimesConfig | undefined;
+    if (body.status === 'done' && isPrayerScheduleTask(task) && !task.onTimeUntil) {
+      try {
+        prayerTimes = await getPrayerTimesWithSource(userId, date);
+      } catch {
+        console.error('scheduler/tasks PATCH prayer time lookup failed');
+      }
+    }
+    let updated = prepareScheduledTaskStatus(
+      task,
+      body.status,
+      now,
+      currentlyDone || faithLogReadFailed,
+      prayerTimes
+    );
+    if (body.status === 'missed' && !isPrayerScheduleTask(task)) {
+      // Non-prayer misses get rescheduled per spec rule 5, not left as "missed".
+      updated = rescheduleTask(updated, now);
+    }
 
     const newTasks = [...tasks];
     newTasks[idx] = updated;
@@ -87,12 +118,20 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       .set({ tasks: newTasks })
       .where(and(eq(dailySchedule.userId, userId), eq(dailySchedule.date, date)));
 
-    let faithSync: 'ok' | 'failed' | 'n/a' = 'n/a';
-    if (faithChanges && (body.status === 'done' || undoingDone)) {
+    let faithSync: 'ok' | 'failed' | 'n/a' =
+      faithLogReadFailed && faithChanges && statusCanChangeFaith ? 'failed' : 'n/a';
+    if (faithChanges && !faithLogReadFailed && (body.status === 'done' || undoingDone)) {
       faithSync = 'ok';
+      let faithLogSaved = false;
       try {
-        const input = toDailyLogInput(await getDailyLog(userId, date), date);
-        const sync = prepareFaithDailyLogUpdate(task, updated, input, body.status);
+        const input = toDailyLogInput(faithLog, date);
+        const sync = prepareFaithDailyLogUpdate(
+          task,
+          updated,
+          input,
+          body.status,
+          currentlyDone
+        );
         if (JSON.stringify(sync.task) !== JSON.stringify(updated)) {
           updated = sync.task;
           newTasks[idx] = updated;
@@ -101,11 +140,26 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
             .set({ tasks: newTasks })
             .where(and(eq(dailySchedule.userId, userId), eq(dailySchedule.date, date)));
         }
-        if (sync.shouldSync) await saveDailyLog(userId, sync.input);
-        await refreshInternalProvince(userId, 'faith');
+        if (sync.shouldSync) {
+          await saveDailyLog(userId, sync.input);
+          faithLogSaved = true;
+          await refreshInternalProvince(userId, 'faith');
+        }
       } catch {
         faithSync = 'failed';
         console.error('scheduler/tasks PATCH Faith sync failed');
+        if (!faithLogSaved && updated.onTimeCounted && !task.onTimeCounted) {
+          delete updated.onTimeCounted;
+          newTasks[idx] = updated;
+          try {
+            await db
+              .update(dailySchedule)
+              .set({ tasks: newTasks })
+              .where(and(eq(dailySchedule.userId, userId), eq(dailySchedule.date, date)));
+          } catch {
+            console.error('scheduler/tasks PATCH on_time marker cleanup failed');
+          }
+        }
       }
     }
 

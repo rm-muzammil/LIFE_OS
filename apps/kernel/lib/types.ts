@@ -84,6 +84,7 @@ export interface ScheduledTask {
   plannedMinutes?: number;
   locked?: boolean;
   extra?: boolean;
+  onTimeUntil?: string;
   onTimeCounted?: true;
   faithSyncPrevious?: FaithScheduleSnapshot;
 }

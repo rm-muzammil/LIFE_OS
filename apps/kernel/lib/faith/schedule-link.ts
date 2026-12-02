@@ -1,5 +1,5 @@
 import type { FaithDailyLogInput } from '@/lib/faith/daily-log';
-import type { FaithScheduleSnapshot, ScheduledTask, TaskStatus } from '@/lib/types';
+import type { FaithScheduleSnapshot, PrayerTimesConfig, ScheduledTask, TaskStatus } from '@/lib/types';
 
 export type FaithScheduleChanges = Partial<Pick<
   FaithDailyLogInput,
@@ -25,9 +25,45 @@ export function isPrayerScheduleTask(task: ScheduledTask): boolean {
 }
 
 export function isPrayerWindowOpen(task: ScheduledTask, now: Date): boolean {
-  if (!isPrayerScheduleTask(task) || !task.hideAfter) return false;
-  const [hideHour, hideMinute] = task.hideAfter.split(':').map(Number);
-  return now.getHours() * 60 + now.getMinutes() < hideHour * 60 + hideMinute;
+  if (!isPrayerScheduleTask(task)) return false;
+  const prayer = prayerNameForTask(task);
+  if (!prayer) return false;
+  const [startHour, startMinute] = task.time.split(':').map(Number);
+  const start = startHour * 60 + startMinute;
+  const threshold = task.onTimeUntil;
+  if (!threshold) return false;
+  const [endHour, endMinute] = threshold.split(':').map(Number);
+  const nowMinute = now.getHours() * 60 + now.getMinutes();
+  return nowMinute >= start && nowMinute < endHour * 60 + endMinute;
+}
+
+export function prayerNameForTask(
+  task: ScheduledTask
+): keyof PrayerTimesConfig | null {
+  if (!isPrayerScheduleTask(task)) return null;
+  const title = /^pray (fajr|dhuhr|asr|maghrib|isha)$/i.exec(task.title.trim());
+  const value = (title?.[1] ?? task.timeLabel).toLowerCase();
+  return value === 'fajr' || value === 'dhuhr' || value === 'asr' ||
+    value === 'maghrib' || value === 'isha'
+    ? value
+    : null;
+}
+
+export function resolvePrayerOnTimeUntil(
+  prayerName: string,
+  prayerTimes: PrayerTimesConfig
+): string | null {
+  const prayer = prayerName.toLowerCase();
+  if (prayer === 'fajr') {
+    const [hour, minute] = prayerTimes.fajr.split(':').map(Number);
+    const total = Math.min(1439, hour * 60 + minute + 80);
+    return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+  }
+  if (prayer === 'dhuhr') return prayerTimes.asr;
+  if (prayer === 'asr') return prayerTimes.maghrib;
+  if (prayer === 'maghrib') return prayerTimes.isha;
+  if (prayer === 'isha') return '23:59';
+  return null;
 }
 
 function snapshotFaithChanges(
@@ -104,20 +140,29 @@ function restoreChanges(
 export function prepareScheduledTaskStatus(
   task: ScheduledTask,
   status: TaskStatus,
-  now: Date
+  now: Date,
+  currentlyDone = task.status === 'done',
+  prayerTimes?: PrayerTimesConfig
 ): ScheduledTask {
   const updated = { ...task, status };
   const changes = mapScheduledTaskToFaithChanges(task);
+  if (isPrayerScheduleTask(task) && prayerTimes && !updated.onTimeUntil) {
+    const prayerName = prayerNameForTask(task);
+    if (prayerName) updated.onTimeUntil = resolvePrayerOnTimeUntil(prayerName, prayerTimes) ?? undefined;
+  }
   if (
     status === 'done' &&
-    task.status !== 'done' &&
+    !currentlyDone &&
     !task.onTimeCounted &&
     changes &&
-    isPrayerWindowOpen(task, now)
+    isPrayerWindowOpen(updated, now)
   ) {
     updated.onTimeCounted = true;
   }
-  if (status === 'pending' && task.status === 'done') {
+  if (
+    currentlyDone &&
+    (status === 'pending' || status === 'skipped' || status === 'missed')
+  ) {
     delete updated.onTimeCounted;
     delete updated.faithSyncPrevious;
   }
@@ -128,14 +173,15 @@ export function prepareFaithDailyLogUpdate(
   task: ScheduledTask,
   updatedTask: ScheduledTask,
   input: FaithDailyLogInput,
-  status: TaskStatus
+  status: TaskStatus,
+  currentlyDone = task.status === 'done'
 ): { task: ScheduledTask; input: FaithDailyLogInput; shouldSync: boolean } {
   const changes = mapScheduledTaskToFaithChanges(task);
   if (!changes) return { task: updatedTask, input, shouldSync: false };
 
   if (status === 'done') {
     const updated = { ...updatedTask };
-    if (task.status !== 'done') {
+    if (task.status !== 'done' && !currentlyDone) {
       updated.faithSyncPrevious = snapshotFaithChanges(input, changes);
     }
     if (updated.onTimeCounted && !task.onTimeCounted) {
@@ -145,8 +191,17 @@ export function prepareFaithDailyLogUpdate(
     return { task: updated, input, shouldSync: true };
   }
 
-  if (status === 'pending' && task.status === 'done') {
+  if (
+    currentlyDone &&
+    (status === 'pending' || status === 'skipped' || status === 'missed')
+  ) {
     restoreChanges(input, changes, task.faithSyncPrevious);
+    if (changes.islamicStudyMinutes !== undefined && task.faithSyncPrevious?.islamicStudyMinutes === undefined) {
+      input.islamicStudyMinutes = Math.max(
+        0,
+        (input.islamicStudyMinutes ?? 0) - changes.islamicStudyMinutes
+      );
+    }
     if (task.onTimeCounted) input.onTime = Math.max(0, (input.onTime ?? 0) - 1);
     return { task: updatedTask, input, shouldSync: true };
   }

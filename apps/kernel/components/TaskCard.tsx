@@ -18,10 +18,12 @@ export default function TaskCard({
   task,
   onMarkDone,
   onSkip,
+  onUndo,
 }: {
   task: ScheduledTask;
   onMarkDone: (id: string) => void;
   onSkip?: (id: string) => void;
+  onUndo?: (id: string) => void;
 }) {
   const isMissed = task.status === 'missed';
   const isDone = task.status === 'done';
@@ -88,6 +90,14 @@ export default function TaskCard({
           className="mt-0.5 text-[10px] text-zinc-600 hover:text-zinc-300"
         >
           Skip
+        </button>
+      )}
+      {isDone && !isNonActionable && onUndo && (
+        <button
+          onClick={() => onUndo(task.id)}
+          className="mt-0.5 text-[10px] text-zinc-600 hover:text-zinc-300"
+        >
+          Undo
         </button>
       )}
     </div>
