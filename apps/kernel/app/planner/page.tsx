@@ -21,8 +21,9 @@ interface TodayData {
   prayers: PrayerTimesResult;
 }
 
-function sourceLabel(source: PrayerTimesResult['source']) {
-  if (source === 'auto') return 'auto';
+function sourceLabel(prayers: PrayerTimesResult) {
+  if (prayers.source === 'auto') return prayers.adjusted ? 'auto, adjusted' : 'auto';
+  const { source } = prayers;
   return source === 'manual' ? 'manual fallback' : 'default';
 }
 
@@ -64,7 +65,7 @@ export default function PlannerTodayPage() {
                 <p className="mt-1 text-sm text-zinc-500">{data.date} · Asia/Karachi</p>
               </div>
               <span className="rounded-full border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-xs text-zinc-300">
-                Prayer times: {sourceLabel(data.prayers.source)}
+                Prayer times: {sourceLabel(data.prayers)}
               </span>
             </div>
 

@@ -5,6 +5,7 @@ import {
   findOverlaps,
 } from '@/lib/planner/blocks';
 import {
+  applyPrayerOffsets,
   getPrayerTimesWithSource,
   resolvePrayerTimes,
   type PrayerTimesDependencies,
@@ -235,9 +236,62 @@ assert.equal(manualAfterRetrySuccess.lookupSource, 'manual');
 assert.equal(manualAfterRetrySuccess.degraded, false);
 assert.deepEqual(
   manualAfterRetrySuccess,
-  { ...manualPrayerTimes, source: 'manual', lookupSource: 'manual', isFriday: true, degraded: false },
+  {
+    ...manualPrayerTimes,
+    calculatedTimes: manualPrayerTimes,
+    source: 'manual',
+    lookupSource: 'manual',
+    adjusted: false,
+    isFriday: true,
+    degraded: false,
+  },
   'retry success uses the real manual value without degradation'
 );
+
+const offsetSettings: PlannerSettings = {
+  ...autoSettings,
+  fajrOffsetMinutes: -60,
+  dhuhrOffsetMinutes: 60,
+  asrOffsetMinutes: 15,
+  maghribOffsetMinutes: 0,
+  ishaOffsetMinutes: -10,
+};
+const offsetResult = applyPrayerOffsets({
+  fajr: '00:20',
+  dhuhr: '23:50',
+  asr: '15:30',
+  maghrib: '18:00',
+  isha: '19:30',
+}, offsetSettings);
+assert.deepEqual(offsetResult, {
+  times: {
+    fajr: '00:00',
+    dhuhr: '23:59',
+    asr: '15:45',
+    maghrib: '18:00',
+    isha: '19:20',
+  },
+  adjusted: true,
+}, 'offsets are clamped to the same day');
+
+let cachedRawTimes: PrayerTimes | null = null;
+const adjustedAutomaticTimes = await getPrayerTimesWithSource('fixture-user', date, prayerDependencies({
+  async getSettings(userId) { return { ...offsetSettings, userId }; },
+  async fetchAuto() { return prayerTimes; },
+  async cacheTimes(_userId, _date, times) { cachedRawTimes = times; },
+}));
+assert.deepEqual(cachedRawTimes, prayerTimes, 'the prayer cache stores unadjusted calculated times');
+assert.equal(adjustedAutomaticTimes.fajr, '04:20');
+assert.equal(adjustedAutomaticTimes.dhuhr, '13:00');
+assert.deepEqual(adjustedAutomaticTimes.calculatedTimes, prayerTimes);
+assert.equal(adjustedAutomaticTimes.adjusted, true);
+
+const unadjustedManualTimes = await getPrayerTimesWithSource('fixture-user', date, prayerDependencies({
+  async getSettings(userId) { return { ...offsetSettings, userId, prayerAuto: false }; },
+  async getManual() { return prayerTimes; },
+}));
+assert.equal(unadjustedManualTimes.fajr, prayerTimes.fajr, 'manual prayer times ignore offsets');
+assert.equal(unadjustedManualTimes.adjusted, false);
 
 let failedSettingsReads = 0;
 let failedCacheReads = 0;

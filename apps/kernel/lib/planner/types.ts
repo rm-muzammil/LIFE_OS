@@ -35,6 +35,11 @@ export const DEFAULT_PLANNER_SETTINGS: PlannerSettings = {
   prayerCountry: null,
   prayerMethod: 1,
   prayerAsrSchool: 1,
+  fajrOffsetMinutes: 0,
+  dhuhrOffsetMinutes: 0,
+  asrOffsetMinutes: 0,
+  maghribOffsetMinutes: 0,
+  ishaOffsetMinutes: 0,
   engineEnabled: false,
   weekStart: 1,
   slackPercent: 15,
@@ -54,7 +59,9 @@ export interface PrayerTimes {
 }
 
 export interface PrayerTimesResult extends PrayerTimes {
+  calculatedTimes: PrayerTimes;
   source: PrayerSource;
+  adjusted: boolean;
   isFriday: boolean;
   degraded: boolean;
 }

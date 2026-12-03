@@ -43,6 +43,24 @@ export type TaskType = 'prayer' | 'sunnah' | 'task' | 'review' | 'deep-work';
 
 export type TaskStatus = 'pending' | 'done' | 'missed' | 'rescheduled' | 'skipped';
 
+export interface FaithScheduleSnapshot {
+  fajr?: boolean;
+  dhuhr?: boolean;
+  asr?: boolean;
+  maghrib?: boolean;
+  isha?: boolean;
+  morningAdhkar?: boolean;
+  eveningAdhkar?: boolean;
+  beforeSleepAdhkar?: boolean;
+  laIlaha?: boolean;
+  subhanallahi?: boolean;
+  tafseerDone?: boolean;
+  verseDone?: boolean;
+  islamicStudyMinutes?: number;
+  surahMulk?: boolean;
+  surahKahf?: boolean;
+}
+
 export interface ScheduledTask {
   id: string; // uuid
   time: string; // "05:30" PKT 24h
@@ -66,6 +84,9 @@ export interface ScheduledTask {
   plannedMinutes?: number;
   locked?: boolean;
   extra?: boolean;
+  onTimeUntil?: string;
+  onTimeCounted?: true;
+  faithSyncPrevious?: FaithScheduleSnapshot;
 }
 
 export interface PrayerTimesConfig {

@@ -31,6 +31,7 @@ import {
   getPrayerTimesWithSource,
   type PrayerTimesLookupSource,
 } from '@/lib/planner/prayer';
+import { resolvePrayerOnTimeUntil } from '@/lib/faith/schedule-link';
 import { buildProvinceContext, extractPendingTaskHints, resolvePrayerHideAfter } from '@/lib/scheduler';
 import { getTask, updateTask } from '@/lib/roadmap/repo';
 import { refreshRoadmapProvinceScore } from '@/lib/roadmap/api';
@@ -382,6 +383,7 @@ function prayerTasks(date: string, settings: PlannerSettings, prayers: PrayerTim
       originalTime: null,
       visibleAfter: prayerTime,
       hideAfter: resolvePrayerHideAfter(name, prayers),
+      onTimeUntil: resolvePrayerOnTimeUntil(name, prayers) ?? undefined,
       notifyAt: prayerTime,
       startTime: prayerTime,
       endTime,

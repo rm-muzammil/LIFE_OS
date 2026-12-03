@@ -3,14 +3,34 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { Check, Save } from 'lucide-react';
 import { jsonBody, plannerRequest } from '@/lib/planner/client';
-import type { PlannerSettings } from '@/lib/planner/types';
+import type { PlannerSettings, PrayerTimesResult } from '@/lib/planner/types';
 
 interface SettingsResponse {
   settings: PlannerSettings;
 }
 
+interface PrayerPreviewResponse {
+  prayers: PrayerTimesResult;
+}
+
+const PRAYERS = [
+  ['Fajr', 'fajr', 'fajrOffsetMinutes'],
+  ['Dhuhr', 'dhuhr', 'dhuhrOffsetMinutes'],
+  ['Asr', 'asr', 'asrOffsetMinutes'],
+  ['Maghrib', 'maghrib', 'maghribOffsetMinutes'],
+  ['Isha', 'isha', 'ishaOffsetMinutes'],
+] as const;
+
+function adjustedTime(time: string, offset: number): string {
+  const [hour, minute] = time.split(':').map(Number);
+  const total = Math.min(1439, Math.max(0, hour * 60 + minute + offset));
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+}
+
 export default function PlannerSettingsPage() {
   const [settings, setSettings] = useState<PlannerSettings | null>(null);
+  const [prayerPreview, setPrayerPreview] = useState<PrayerTimesResult | null>(null);
+  const [prayerPreviewError, setPrayerPreviewError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -24,6 +44,16 @@ export default function PlannerSettingsPage() {
         if (active) setError(cause instanceof Error ? cause.message : 'Unable to load planner settings.');
       })
       .finally(() => { if (active) setLoading(false); });
+    plannerRequest<PrayerPreviewResponse>('/api/planner/today', { cache: 'no-store' })
+      .then(({ prayers }) => {
+        if (active) {
+          setPrayerPreview(prayers);
+          setPrayerPreviewError(null);
+        }
+      })
+      .catch(() => {
+        if (active) setPrayerPreviewError('Calculated prayer times are unavailable right now.');
+      });
     return () => { active = false; };
   }, []);
 
@@ -54,6 +84,11 @@ export default function PlannerSettingsPage() {
           prayerCountry: settings.prayerCountry,
           prayerMethod: settings.prayerMethod,
           prayerAsrSchool: settings.prayerAsrSchool,
+          fajrOffsetMinutes: settings.fajrOffsetMinutes,
+          dhuhrOffsetMinutes: settings.dhuhrOffsetMinutes,
+          asrOffsetMinutes: settings.asrOffsetMinutes,
+          maghribOffsetMinutes: settings.maghribOffsetMinutes,
+          ishaOffsetMinutes: settings.ishaOffsetMinutes,
           engineEnabled: settings.engineEnabled,
           weekStart: settings.weekStart,
           slackPercent: settings.slackPercent,
@@ -66,6 +101,13 @@ export default function PlannerSettingsPage() {
       });
       setSettings(response.settings);
       setSaved(true);
+      try {
+        const preview = await plannerRequest<PrayerPreviewResponse>('/api/planner/today', { cache: 'no-store' });
+        setPrayerPreview(preview.prayers);
+        setPrayerPreviewError(null);
+      } catch {
+        setPrayerPreviewError('Settings were saved, but calculated prayer times are unavailable right now.');
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Unable to save planner settings.');
     } finally {
@@ -130,6 +172,48 @@ export default function PlannerSettingsPage() {
                   <option value={1}>Hanafi</option>
                 </select>
               </label>
+            </div>
+            <div className="space-y-3">
+              <p className="text-xs text-zinc-500">
+                Minutes later (+) or earlier (-) than the calculated time, to match your masjid
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {PRAYERS.map(([label, prayer, offsetKey]) => (
+                  <NumberInput
+                    key={prayer}
+                    label={`${label} offset (minutes)`}
+                    value={settings[offsetKey]}
+                    min={-60}
+                    max={60}
+                    onChange={(value) => update(offsetKey, value)}
+                  />
+                ))}
+              </div>
+              {prayerPreviewError && (
+                <p role="status" className="text-xs text-amber-300">{prayerPreviewError}</p>
+              )}
+              {prayerPreview && (
+                <div className="overflow-hidden rounded-xl border border-zinc-800">
+                  <div className="grid grid-cols-3 gap-2 bg-zinc-950/60 px-3 py-2 text-[11px] font-medium text-zinc-500">
+                    <span>Prayer</span>
+                    <span>Calculated</span>
+                    <span>Adjusted</span>
+                  </div>
+                  {PRAYERS.map(([label, prayer, offsetKey]) => {
+                    const calculated = prayerPreview.calculatedTimes[prayer];
+                    const adjusted = settings.prayerAuto && prayerPreview.source === 'auto'
+                      ? adjustedTime(calculated, settings[offsetKey])
+                      : calculated;
+                    return (
+                      <div key={prayer} className="grid grid-cols-3 gap-2 border-t border-zinc-800/70 px-3 py-2 text-xs">
+                        <span className="text-zinc-400">{label}</span>
+                        <span className="font-mono text-zinc-300">{calculated}</span>
+                        <span className="font-mono text-zinc-100">{adjusted}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </section>
 

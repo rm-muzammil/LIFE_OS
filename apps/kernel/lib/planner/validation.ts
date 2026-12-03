@@ -22,6 +22,11 @@ export interface PlannerSettingsInput {
   prayerCountry: string | null;
   prayerMethod: number;
   prayerAsrSchool: number;
+  fajrOffsetMinutes: number;
+  dhuhrOffsetMinutes: number;
+  asrOffsetMinutes: number;
+  maghribOffsetMinutes: number;
+  ishaOffsetMinutes: number;
   engineEnabled: boolean;
   weekStart: number;
   slackPercent: number;
@@ -157,6 +162,8 @@ export function parseSettingsInput(body: unknown): Validation<Partial<PlannerSet
     'wakeTime', 'sleepTime', 'prayerBlockMinutes', 'prayerBufferBeforeMinutes',
     'jumuahBlockMinutes', 'breakMinutes', 'minSessionMinutes', 'prayerAuto',
     'prayerCity', 'prayerCountry', 'prayerMethod', 'prayerAsrSchool',
+    'fajrOffsetMinutes', 'dhuhrOffsetMinutes', 'asrOffsetMinutes',
+    'maghribOffsetMinutes', 'ishaOffsetMinutes',
     'engineEnabled', 'weekStart', 'slackPercent', 'defaultTaskMinutes',
     'preferredSessionMinutes', 'stretchEnabled', 'stretchCapPercent',
     'maxDailyFocusMinutes',
@@ -189,6 +196,16 @@ export function parseSettingsInput(body: unknown): Validation<Partial<PlannerSet
       value[field] = parsed.value;
     } else if (field === 'prayerAsrSchool') {
       const parsed = parseInteger(raw, field, 0, 1);
+      if (!parsed.ok) return parsed;
+      value[field] = parsed.value;
+    } else if (
+      field === 'fajrOffsetMinutes' ||
+      field === 'dhuhrOffsetMinutes' ||
+      field === 'asrOffsetMinutes' ||
+      field === 'maghribOffsetMinutes' ||
+      field === 'ishaOffsetMinutes'
+    ) {
+      const parsed = parseInteger(raw, field, -60, 60);
       if (!parsed.ok) return parsed;
       value[field] = parsed.value;
     } else if (field === 'weekStart') {
@@ -250,6 +267,11 @@ export function mergeAndValidateSettings(
     prayerCountry: current?.prayerCountry ?? DEFAULT_PLANNER_SETTINGS.prayerCountry,
     prayerMethod: current?.prayerMethod ?? DEFAULT_PLANNER_SETTINGS.prayerMethod,
     prayerAsrSchool: current?.prayerAsrSchool ?? DEFAULT_PLANNER_SETTINGS.prayerAsrSchool,
+    fajrOffsetMinutes: current?.fajrOffsetMinutes ?? DEFAULT_PLANNER_SETTINGS.fajrOffsetMinutes,
+    dhuhrOffsetMinutes: current?.dhuhrOffsetMinutes ?? DEFAULT_PLANNER_SETTINGS.dhuhrOffsetMinutes,
+    asrOffsetMinutes: current?.asrOffsetMinutes ?? DEFAULT_PLANNER_SETTINGS.asrOffsetMinutes,
+    maghribOffsetMinutes: current?.maghribOffsetMinutes ?? DEFAULT_PLANNER_SETTINGS.maghribOffsetMinutes,
+    ishaOffsetMinutes: current?.ishaOffsetMinutes ?? DEFAULT_PLANNER_SETTINGS.ishaOffsetMinutes,
     engineEnabled: current?.engineEnabled ?? DEFAULT_PLANNER_SETTINGS.engineEnabled,
     weekStart: current?.weekStart ?? DEFAULT_PLANNER_SETTINGS.weekStart,
     slackPercent: current?.slackPercent ?? DEFAULT_PLANNER_SETTINGS.slackPercent,
