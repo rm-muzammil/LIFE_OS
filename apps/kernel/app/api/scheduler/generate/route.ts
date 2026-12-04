@@ -10,6 +10,7 @@ import { INTERNAL_PROVINCES } from '@/lib/internal-provinces';
 import { getApiUserId } from '@/lib/auth';
 import { loadPlannerSettingsForUser, preparePlannerSchedule } from '@/lib/planner/adapter';
 import { dispatchGenerationMode } from '@/lib/planner/engine';
+import { getInternalBaseUrl } from '@/lib/internal-base-url';
 import type { ScheduledTask, PrayerTimesConfig } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -171,7 +172,7 @@ export async function POST(req: NextRequest) {
     );
     if (anyStale) {
       try {
-        await fetch(`${req.nextUrl.origin}/api/cron/pull-provinces`, {
+        await fetch(`${getInternalBaseUrl(req)}/api/cron/pull-provinces`, {
           method: 'GET',
           headers: process.env.CRON_SECRET ? { Authorization: `Bearer ${process.env.CRON_SECRET}` } : {},
           cache: 'no-store',

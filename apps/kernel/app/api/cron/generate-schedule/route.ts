@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import { provinces } from '@/db/schema';
 import { createInternalUserToken } from '@/lib/auth';
+import { getInternalBaseUrl } from '@/lib/internal-base-url';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -24,7 +25,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  const origin = req.nextUrl.origin;
+  const origin = getInternalBaseUrl(req);
   const userRows = await db.selectDistinct({ userId: provinces.userId }).from(provinces);
 
   const results = await Promise.allSettled(
@@ -50,5 +51,25 @@ export async function GET(req: NextRequest) {
     r.status === 'fulfilled' ? r.value : { userId: userRows[i].userId, error: String(r.reason) }
   );
 
-  return NextResponse.json({ ranAt: new Date().toISOString(), summary });
+  let ok = 0;
+  let failed = 0;
+  for (const [index, result] of results.entries()) {
+    const userId = userRows[index].userId;
+    const maskedUserId = `${userId.slice(0, 4)}…${userId.slice(-4)}`;
+    if (result.status === 'fulfilled' && result.value.forwardedStatus === 200) {
+      ok += 1;
+    } else {
+      failed += 1;
+      console.error('cron/generate-schedule forwarded request failed', {
+        userId: maskedUserId,
+        status: result.status === 'fulfilled' ? result.value.forwardedStatus : 'no response',
+      });
+    }
+  }
+  console.info('cron/generate-schedule summary', { users: userRows.length, ok, failed });
+
+  return NextResponse.json(
+    { ranAt: new Date().toISOString(), summary },
+    { status: userRows.length > 0 && failed === userRows.length ? 500 : 200 }
+  );
 }
