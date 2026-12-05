@@ -25,6 +25,7 @@ import {
   type PlannerCommitmentRow,
   type PlannerSettings,
   type PrayerTimes,
+  type PreferredWindow,
 } from '@/lib/planner/types';
 import { getPlannerSettings, listCommitmentExceptions, listCommitments, listTracks } from '@/lib/planner/repo';
 import {
@@ -60,6 +61,34 @@ const HINT_ESTIMATES: Readonly<Record<string, number>> = {
   'Character ratings': 10,
   'Hadith reflection': 15,
 };
+
+const HINT_WINDOWS: Readonly<Record<string, PreferredWindow>> = {
+  'Surah Al-Mulk': 'night',
+  'Log calories / protein target': 'night',
+  'Character ratings': 'night',
+  'Raku session (tafseer + tajweed + vocab)': 'morning',
+  'Daily verse memorization': 'morning',
+  'Islamic study': 'morning',
+  'Deep work block': 'morning',
+  'Complete work tasks': 'morning',
+  'Professional development': 'afternoon',
+  'Workout session': 'afternoon',
+  'Hadith reflection': 'evening',
+  'Weekly review': 'evening',
+  'Log income/expense transactions': 'evening',
+  'Check goal progress': 'evening',
+  'Call parents': 'evening',
+  'La ilaha illallah x100 + Subhanallahi x100': 'any',
+  'Surah Al-Kahf': 'any',
+};
+
+export function preferredWindowForHintLabel(label: string): PreferredWindow {
+  if (Object.prototype.hasOwnProperty.call(HINT_WINDOWS, label)) {
+    return HINT_WINDOWS[label];
+  }
+  console.warn('Planner encountered an unknown province hint; using any time window');
+  return 'any';
+}
 
 type ScheduleHistoryRow = Pick<DailySchedule, 'date' | 'tasks'>;
 type PlannerPrayerTimes = PrayerTimes & {
@@ -331,8 +360,9 @@ function makeFlexibleCandidates(
   const provinceById = new Map<string, TaskProvince>();
   hints.forEach((hint, index) => {
     if (hint.province === 'roadmap') return;
-    const minutes = HINT_ESTIMATES[hint.label];
-    if (minutes === undefined) throw new Error(`No planner estimate configured for hint: ${hint.label}`);
+    const minutes = Object.prototype.hasOwnProperty.call(HINT_ESTIMATES, hint.label)
+      ? HINT_ESTIMATES[hint.label]
+      : minimumSessionMinutes;
     const id = `hint-${index + 1}`;
     candidates.push({
       id,
@@ -340,6 +370,7 @@ function makeFlexibleCandidates(
       description: hint.reason,
       minutes,
       minSessionMinutes: Math.min(minutes, minimumSessionMinutes),
+      preferredWindow: preferredWindowForHintLabel(hint.label),
     });
     provinceById.set(id, hint.province);
   });
