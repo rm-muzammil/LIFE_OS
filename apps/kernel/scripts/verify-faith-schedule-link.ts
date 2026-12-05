@@ -197,6 +197,7 @@ const pendingPrayer = prepareScheduledTaskStatus(
   true,
   prayerTimes
 );
+assert.equal(pendingPrayer.onTimeUntil, '06:40', 'undo preserves the recomputed prayer cutoff');
 const undonePrayer = prepareFaithDailyLogUpdate(
   completedPrayer.task,
   pendingPrayer,

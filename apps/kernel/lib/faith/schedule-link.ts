@@ -150,7 +150,7 @@ export function prepareScheduledTaskStatus(
 ): ScheduledTask {
   const updated = { ...task, status };
   const changes = mapScheduledTaskToFaithChanges(task);
-  if (isPrayerScheduleTask(task)) {
+  if (isPrayerScheduleTask(task) && status === 'done') {
     const prayerName = prayerNameForTask(task);
     updated.onTimeUntil = prayerName && calculatedPrayerTimes
       ? resolvePrayerOnTimeUntil(prayerName, calculatedPrayerTimes) ?? undefined
