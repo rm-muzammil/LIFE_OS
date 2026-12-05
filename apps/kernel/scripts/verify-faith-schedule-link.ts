@@ -99,6 +99,14 @@ const prayerTimes = {
   maghrib: '18:00',
   isha: '19:30',
 };
+const adjustedPrayerTimes = {
+  ...prayerTimes,
+  fajr: '06:11',
+  dhuhr: '12:10',
+  asr: '15:40',
+  maghrib: '18:10',
+  isha: '19:40',
+};
 const prayerCases = [
   { name: 'Fajr', start: '05:20', inside: '06:39', outside: '06:40' },
   { name: 'Dhuhr', start: '12:00', inside: '15:29', outside: '15:30' },
@@ -114,7 +122,8 @@ for (const item of prayerCases) {
   const prayer = task(`Pray ${item.name}`, {
     type: 'prayer',
     kind: 'prayer',
-    time: item.start,
+    time: adjustedPrayerTimes[item.name.toLowerCase() as keyof typeof adjustedPrayerTimes],
+    onTimeUntil: '23:59',
   });
   assert.equal(resolvePrayerOnTimeUntil(item.name, prayerTimes), item.name === 'Fajr' ? '06:40' :
     item.name === 'Dhuhr' ? prayerTimes.asr :
@@ -124,30 +133,35 @@ for (const item of prayerCases) {
   const outside = prepareScheduledTaskStatus(prayer, 'done', atTime(item.outside), false, prayerTimes);
   assert.equal(inside.onTimeCounted, true, `${item.name} just inside its on-time window counts`);
   assert.equal(outside.onTimeCounted, undefined, `${item.name} at its cutoff does not count`);
+  assert.equal(inside.onTimeUntil, item.name === 'Fajr' ? '06:40' :
+    item.name === 'Dhuhr' ? prayerTimes.asr :
+      item.name === 'Asr' ? prayerTimes.maghrib :
+        item.name === 'Maghrib' ? prayerTimes.isha : '23:59');
   console.log(`PASS on_time window: ${item.name}`);
 }
 assert.equal(
-  resolvePrayerOnTimeUntil('Fajr', { ...prayerTimes, fajr: '05:35' }),
-  '06:55',
-  'Fajr on-time cutoff follows the adjusted prayer time'
+  resolvePrayerOnTimeUntil('Fajr', prayerTimes),
+  '06:40',
+  'Fajr on-time cutoff follows the calculated prayer time'
 );
 assert.equal(
-  resolvePrayerOnTimeUntil('Dhuhr', { ...prayerTimes, asr: '15:45' }),
-  '15:45',
-  'Dhuhr on-time cutoff follows adjusted Asr'
+  resolvePrayerOnTimeUntil('Dhuhr', prayerTimes),
+  '15:30',
+  'Dhuhr on-time cutoff follows calculated Asr'
 );
-console.log('PASS on_time cutoffs use offset-adjusted prayer times');
+console.log('PASS on_time cutoffs use calculated prayer times');
 
 const prayer = task('Pray Fajr', {
   type: 'prayer',
   kind: 'prayer',
-  time: '05:20',
-  onTimeUntil: '06:40',
+  time: adjustedPrayerTimes.fajr,
+  onTimeUntil: '07:31',
 });
-const insideWindow = prepareScheduledTaskStatus(prayer, 'done', atTime('06:39'));
-const outsideWindow = prepareScheduledTaskStatus(prayer, 'done', atTime('06:40'));
+const insideWindow = prepareScheduledTaskStatus(prayer, 'done', atTime('06:39'), false, prayerTimes);
+const outsideWindow = prepareScheduledTaskStatus(prayer, 'done', atTime('06:40'), false, prayerTimes);
 assert.equal(insideWindow.onTimeCounted, true);
 assert.equal(outsideWindow.onTimeCounted, undefined);
+assert.equal(insideWindow.onTimeUntil, '06:40', 'stale adjusted cutoff is recomputed');
 
 const prayerLog = blankLog();
 prayerLog.onTime = 2;
@@ -163,7 +177,9 @@ assert.equal(completedPrayer.input.onTime, 3);
 const duplicateDoneTask = prepareScheduledTaskStatus(
   completedPrayer.task,
   'done',
-  atTime('06:39')
+  atTime('06:39'),
+  false,
+  prayerTimes
 );
 const duplicateDone = prepareFaithDailyLogUpdate(
   completedPrayer.task,
@@ -177,7 +193,9 @@ console.log('PASS double tick is idempotent');
 const pendingPrayer = prepareScheduledTaskStatus(
   completedPrayer.task,
   'pending',
-  atTime('06:41')
+  atTime('06:41'),
+  true,
+  prayerTimes
 );
 const undonePrayer = prepareFaithDailyLogUpdate(
   completedPrayer.task,

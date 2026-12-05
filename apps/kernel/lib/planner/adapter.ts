@@ -63,6 +63,7 @@ const HINT_ESTIMATES: Readonly<Record<string, number>> = {
 
 type ScheduleHistoryRow = Pick<DailySchedule, 'date' | 'tasks'>;
 type PlannerPrayerTimes = PrayerTimes & {
+  calculatedTimes?: PrayerTimes;
   lookupSource?: PrayerTimesLookupSource;
   degraded?: boolean;
 };
@@ -364,7 +365,12 @@ function taskId(date: string, kind: string, stableKey: string, startTime: string
   return `planner-${date}-${kind}-${encodeURIComponent(stableKey)}-${startTime.replace(':', '')}`;
 }
 
-function prayerTasks(date: string, settings: PlannerSettings, prayers: PrayerTimes): ScheduledTask[] {
+function prayerTasks(
+  date: string,
+  settings: PlannerSettings,
+  prayers: PrayerTimes,
+  calculatedPrayerTimes: PrayerTimes = prayers
+): ScheduledTask[] {
   return PRAYER_NAMES.map((name) => {
     const prayerTime = prayers[name.toLowerCase() as keyof PrayerTimes];
     const startMinute = parseTimeToMinutes(prayerTime);
@@ -383,7 +389,7 @@ function prayerTasks(date: string, settings: PlannerSettings, prayers: PrayerTim
       originalTime: null,
       visibleAfter: prayerTime,
       hideAfter: resolvePrayerHideAfter(name, prayers),
-      onTimeUntil: resolvePrayerOnTimeUntil(name, prayers) ?? undefined,
+      onTimeUntil: resolvePrayerOnTimeUntil(name, calculatedPrayerTimes) ?? undefined,
       notifyAt: prayerTime,
       startTime: prayerTime,
       endTime,
@@ -592,7 +598,7 @@ export async function preparePlannerSchedule(
   });
 
   const planned = [
-    ...prayerTasks(params.date, params.settings, prayers),
+    ...prayerTasks(params.date, params.settings, prayers, prayers.calculatedTimes),
     ...commitmentTasks(params.date, commitments, cancelledIds),
     ...plan.sessions.map((session) =>
       sessionTask(params.date, session, prayers, roadmapById, tracksById, flexible.provinceById)
