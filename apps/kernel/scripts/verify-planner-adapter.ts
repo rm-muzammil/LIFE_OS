@@ -5,6 +5,7 @@ import {
   hasLegacyAiPrayerDuplicate,
   mergePlannerScheduleTasks,
   preparePlannerSchedule,
+  preferredWindowForHintLabel,
   type PlannerAdapterDependencies,
 } from '@/lib/planner/adapter';
 import { buildPlannerPlan, type PlannerEngineInput } from '@/lib/planner/engine';
@@ -32,6 +33,39 @@ const settings = {
   slackPercent: 0,
   stretchEnabled: false,
 };
+
+const hintWindows = [
+  ['Surah Al-Mulk', 'night'],
+  ['Log calories / protein target', 'night'],
+  ['Character ratings', 'night'],
+  ['Raku session (tafseer + tajweed + vocab)', 'morning'],
+  ['Daily verse memorization', 'morning'],
+  ['Islamic study', 'morning'],
+  ['Deep work block', 'morning'],
+  ['Complete work tasks', 'morning'],
+  ['Professional development', 'afternoon'],
+  ['Workout session', 'afternoon'],
+  ['Hadith reflection', 'evening'],
+  ['Weekly review', 'evening'],
+  ['Log income/expense transactions', 'evening'],
+  ['Check goal progress', 'evening'],
+  ['Call parents', 'evening'],
+  ['La ilaha illallah x100 + Subhanallahi x100', 'any'],
+  ['Surah Al-Kahf', 'any'],
+] as const;
+for (const [label, expectedWindow] of hintWindows) {
+  assert.equal(preferredWindowForHintLabel(label), expectedWindow, `${label} preferred window`);
+}
+const originalWarn = console.warn;
+let unknownHintWarnings = 0;
+console.warn = () => { unknownHintWarnings += 1; };
+try {
+  assert.equal(preferredWindowForHintLabel('Unrecognized hint'), 'any');
+} finally {
+  console.warn = originalWarn;
+}
+assert.equal(unknownHintWarnings, 1, 'unknown labels use any and log a warning');
+console.log('PASS hint labels map to preferred windows and unknown labels fall back to any with a warning');
 
 function scheduledTask(overrides: Partial<ScheduledTask> & Pick<ScheduledTask, 'id' | 'time' | 'title'>): ScheduledTask {
   return {

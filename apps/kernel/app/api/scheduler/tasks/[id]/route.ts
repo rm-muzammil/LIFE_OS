@@ -17,7 +17,7 @@ import {
 import { getPrayerTimesWithSource } from '@/lib/planner/prayer';
 import { refreshInternalProvince } from '@/lib/internal-provinces';
 import type { FaithDailyLogInput } from '@/lib/faith/daily-log';
-import type { PrayerTimesConfig, ScheduledTask, TaskStatus } from '@/lib/types';
+import type { ScheduledTask, TaskStatus } from '@/lib/types';
 import type { FaithDailyLog } from '@/db/schema';
 
 export const dynamic = 'force-dynamic';
@@ -90,10 +90,10 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     const undoingDone =
       currentlyDone &&
       (body.status === 'pending' || body.status === 'skipped' || body.status === 'missed');
-    let prayerTimes: PrayerTimesConfig | undefined;
-    if (body.status === 'done' && isPrayerScheduleTask(task) && !task.onTimeUntil) {
+    let calculatedPrayerTimes: Awaited<ReturnType<typeof getPrayerTimesWithSource>>['calculatedTimes'] | undefined;
+    if (body.status === 'done' && isPrayerScheduleTask(task)) {
       try {
-        prayerTimes = await getPrayerTimesWithSource(userId, date);
+        calculatedPrayerTimes = (await getPrayerTimesWithSource(userId, date)).calculatedTimes;
       } catch {
         console.error('scheduler/tasks PATCH prayer time lookup failed');
       }
@@ -103,7 +103,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       body.status,
       now,
       currentlyDone || faithLogReadFailed,
-      prayerTimes
+      calculatedPrayerTimes
     );
     if (body.status === 'missed' && !isPrayerScheduleTask(task)) {
       // Non-prayer misses get rescheduled per spec rule 5, not left as "missed".

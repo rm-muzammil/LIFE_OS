@@ -49,6 +49,7 @@ export interface FlexibleCandidate {
   minutes: number;
   priority?: number;
   minSessionMinutes?: number;
+  preferredWindow?: PreferredWindow;
 }
 
 export interface PlannedSession {
@@ -434,6 +435,7 @@ export function buildPlannerPlan(input: PlannerEngineInput): PlannerEngineResult
       minSessionMinutes: item.minSessionMinutes ?? input.settings.minSessionMinutes,
       maxSessionMinutes: Number.MAX_SAFE_INTEGER,
       priority: item.priority ?? 5,
+      preferredWindow: item.preferredWindow,
     }));
   }
 
@@ -504,7 +506,7 @@ export function buildPlannerPlan(input: PlannerEngineInput): PlannerEngineResult
   const placeCandidate = (candidate: CandidateState): boolean => {
     if (candidate.remainingMinutes < candidate.minSessionMinutes) return false;
     const placementBudget = Math.min(budgetRemaining, focusCapRemaining ?? Infinity);
-    const preferred = candidate.kind === 'track' && candidate.preferredWindow
+    const preferred = candidate.preferredWindow
       ? preferredWindowRange(candidate.preferredWindow, wakeMinute, sleepMinute)
       : null;
     let slots = availableSlots(gaps, input.settings.breakMinutes, placementBudget, preferred);

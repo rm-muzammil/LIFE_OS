@@ -24,13 +24,17 @@ export function isPrayerScheduleTask(task: ScheduledTask): boolean {
   return task.type === 'prayer' || task.kind === 'prayer';
 }
 
-export function isPrayerWindowOpen(task: ScheduledTask, now: Date): boolean {
+export function isPrayerWindowOpen(
+  task: ScheduledTask,
+  now: Date,
+  calculatedPrayerTimes: PrayerTimesConfig
+): boolean {
   if (!isPrayerScheduleTask(task)) return false;
   const prayer = prayerNameForTask(task);
   if (!prayer) return false;
-  const [startHour, startMinute] = task.time.split(':').map(Number);
+  const [startHour, startMinute] = calculatedPrayerTimes[prayer].split(':').map(Number);
   const start = startHour * 60 + startMinute;
-  const threshold = task.onTimeUntil;
+  const threshold = resolvePrayerOnTimeUntil(prayer, calculatedPrayerTimes);
   if (!threshold) return false;
   const [endHour, endMinute] = threshold.split(':').map(Number);
   const nowMinute = now.getHours() * 60 + now.getMinutes();
@@ -142,20 +146,23 @@ export function prepareScheduledTaskStatus(
   status: TaskStatus,
   now: Date,
   currentlyDone = task.status === 'done',
-  prayerTimes?: PrayerTimesConfig
+  calculatedPrayerTimes?: PrayerTimesConfig
 ): ScheduledTask {
   const updated = { ...task, status };
   const changes = mapScheduledTaskToFaithChanges(task);
-  if (isPrayerScheduleTask(task) && prayerTimes && !updated.onTimeUntil) {
+  if (isPrayerScheduleTask(task) && status === 'done') {
     const prayerName = prayerNameForTask(task);
-    if (prayerName) updated.onTimeUntil = resolvePrayerOnTimeUntil(prayerName, prayerTimes) ?? undefined;
+    updated.onTimeUntil = prayerName && calculatedPrayerTimes
+      ? resolvePrayerOnTimeUntil(prayerName, calculatedPrayerTimes) ?? undefined
+      : undefined;
   }
   if (
     status === 'done' &&
     !currentlyDone &&
     !task.onTimeCounted &&
     changes &&
-    isPrayerWindowOpen(updated, now)
+    calculatedPrayerTimes &&
+    isPrayerWindowOpen(updated, now, calculatedPrayerTimes)
   ) {
     updated.onTimeCounted = true;
   }

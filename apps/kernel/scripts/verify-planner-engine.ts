@@ -389,6 +389,50 @@ const fallbackPlan = buildPlannerPlan(makeInput({
 assert.equal(fallbackPlan.sessions[0]?.startTime, '20:00');
 console.log('PASS preferred window with fallback when the preferred window is unavailable');
 
+const mulkBlocks = [
+  { id: 'isha', title: 'Isha', kind: 'prayer' as const, startMinute: 1260, endMinute: 1280 },
+  { id: 'commitment', title: 'Commitment', kind: 'commitment' as const, startMinute: 1290, endMinute: 1320 },
+];
+const mulkInput = makeInput({
+  date: '2024-01-07',
+  fixedBlocks: mulkBlocks,
+  flexibleItems: [{
+    id: 'mulk',
+    title: 'Surah Al-Mulk',
+    description: 'night recitation',
+    minutes: 10,
+    minSessionMinutes: 10,
+    preferredWindow: 'night',
+  }],
+});
+const mulkPlan = buildPlannerPlan(mulkInput);
+const mulkSession = mulkPlan.sessions.find((session) => session.title === 'Surah Al-Mulk');
+assert.ok(mulkSession);
+assert.ok(minute(mulkSession.startTime) >= 1260 && minute(mulkSession.endTime) <= 1380);
+assertNoFixedOverlap(mulkPlan, mulkBlocks);
+assert.deepEqual(buildPlannerPlan(mulkInput), mulkPlan, 'preferred-window placement is deterministic');
+
+const mulkFallbackBlocks = [
+  { id: 'night-block', title: 'Night commitment', kind: 'commitment' as const, startMinute: 1260, endMinute: 1380 },
+];
+const mulkFallback = buildPlannerPlan(makeInput({
+  date: '2024-01-07',
+  fixedBlocks: mulkFallbackBlocks,
+  flexibleItems: [{
+    id: 'mulk',
+    title: 'Surah Al-Mulk',
+    description: 'night recitation',
+    minutes: 10,
+    minSessionMinutes: 10,
+    preferredWindow: 'night',
+  }],
+}));
+const fallbackMulkSession = mulkFallback.sessions.find((session) => session.title === 'Surah Al-Mulk');
+assert.ok(fallbackMulkSession);
+assert.ok(minute(fallbackMulkSession.startTime) < 1260, 'unavailable night window falls back to another gap');
+assertNoFixedOverlap(mulkFallback, mulkFallbackBlocks);
+console.log('PASS flexible hints prefer their window, fall back when blocked, avoid overlaps, and remain deterministic');
+
 const weekdayPlan = buildPlannerPlan(makeInput({
   tracks: [track({ allowedWeekdays: 1 << 5, weeklyTargetMinutes: 300 })],
 }));
