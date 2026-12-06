@@ -342,6 +342,7 @@ function createCandidateState(params: {
   roadmapTaskId?: string;
   trackId?: string;
   preferredWindow?: PreferredWindow;
+  preferredStartMinute?: number;
   extra?: true;
 }): CandidateState {
   return { ...params, remainingMinutes: params.minutes };
