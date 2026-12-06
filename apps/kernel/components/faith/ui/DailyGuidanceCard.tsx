@@ -15,6 +15,7 @@ import {
 import { cn } from '@/lib/faith/ui-utils';
 import { isRecord } from '@/lib/faith/validation';
 import type { DailyGuidance } from '@/lib/faith/types';
+import { amiri } from '@/lib/faith/fonts';
 
 function isDailyGuidance(value: unknown): value is DailyGuidance {
   if (!isRecord(value) || !isRecord(value.verse) || !isRecord(value.hadith)) return false;
@@ -158,25 +159,52 @@ function CompactGuidance({ guidance }: { guidance: DailyGuidance }) {
   return (
     <div className="space-y-3">
       <p className="text-sm font-medium leading-relaxed text-zinc-300">{guidance.greeting}</p>
+      {guidance.specialDay && (
+        <div className="flex items-start gap-2 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2">
+          <Star className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" strokeWidth={1.75} />
+          <p className="text-xs leading-relaxed text-amber-300">{guidance.specialDay}</p>
+        </div>
+      )}
+      {guidance.weaknessAlert && (
+        <div className="flex items-start gap-2 rounded-xl border border-red-500/25 bg-red-500/10 px-3 py-2">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-400" strokeWidth={1.75} />
+          <p className="text-xs leading-relaxed text-red-300">{guidance.weaknessAlert}</p>
+        </div>
+      )}
       <div className="rounded-xl bg-zinc-800/60 px-3 py-2.5">
         <p className="mb-1 text-[10px] font-semibold uppercase tracking-widest text-zinc-500">Focus today</p>
         <p className="text-sm leading-relaxed text-zinc-300">{guidance.focusToday}</p>
       </div>
-      <div className="space-y-1 border-l-2 border-brand-500/40 pl-3">
-        <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-widest text-zinc-500">
-          <BookOpen className="h-3 w-3" /> Verse
-        </p>
-        <p className="text-xs italic leading-relaxed text-zinc-400">
-          “{guidance.verse.translation}”
-        </p>
-        <p className="text-[10px] text-zinc-600">{guidance.verse.reference}</p>
+      <div>
+        <p className="mb-2 text-[10px] font-semibold uppercase tracking-widest text-zinc-500">Today’s Actions</p>
+        <ul className="space-y-1.5">
+          {guidance.actionItems.map((item, index) => (
+            <li key={`${index}-${item}`} className="flex items-start gap-2">
+              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand-500" strokeWidth={2} />
+              <span className="text-xs leading-relaxed text-zinc-400">{item}</span>
+            </li>
+          ))}
+        </ul>
       </div>
-      {guidance.actionItems[0] && (
-        <p className="flex items-start gap-2 text-xs leading-relaxed text-zinc-400">
-          <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand-500" strokeWidth={2} />
-          {guidance.actionItems[0]}
-        </p>
-      )}
+      <details className="rounded-xl border border-brand-500/20 px-3 py-2">
+        <summary className="cursor-pointer text-xs font-medium text-zinc-400">
+          <BookOpen className="mr-1.5 inline h-3.5 w-3.5" /> Verse
+        </summary>
+        <div className="mt-2 space-y-1.5 border-l-2 border-brand-500/40 pl-3">
+          <p className={`${amiri.className} text-lg leading-[2] text-zinc-200`} dir="rtl">
+            {guidance.verse.arabic}
+          </p>
+          <p className="text-xs italic leading-relaxed text-zinc-400">“{guidance.verse.translation}”</p>
+          <p className="text-[10px] text-zinc-600">{guidance.verse.reference}</p>
+        </div>
+      </details>
+      <details className="rounded-xl border border-zinc-800 px-3 py-2">
+        <summary className="cursor-pointer text-xs font-medium text-zinc-400">Hadith</summary>
+        <div className="mt-2 space-y-1 border-l-2 border-zinc-600/40 pl-3">
+          <p className="text-xs italic leading-relaxed text-zinc-400">“{guidance.hadith.text}”</p>
+          <p className="text-[10px] text-zinc-600">{guidance.hadith.source}</p>
+        </div>
+      </details>
     </div>
   );
 }
