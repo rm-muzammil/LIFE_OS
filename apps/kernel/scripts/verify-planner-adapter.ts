@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   arePlannerRoadmapSessionsDone,
+  adhkarHintsForFlags,
   applyRoadmapScheduleSync,
   hasLegacyAiPrayerDuplicate,
   mergePlannerScheduleTasks,
@@ -52,6 +53,9 @@ const hintWindows = [
   ['Call parents', 'evening'],
   ['La ilaha illallah x100 + Subhanallahi x100', 'any'],
   ['Surah Al-Kahf', 'any'],
+  ['Morning adhkar', 'morning'],
+  ['Evening adhkar', 'afternoon'],
+  ['Before-sleep adhkar', 'night'],
 ] as const;
 for (const [label, expectedWindow] of hintWindows) {
   assert.equal(preferredWindowForHintLabel(label), expectedWindow, `${label} preferred window`);
@@ -66,6 +70,24 @@ try {
 }
 assert.equal(unknownHintWarnings, 1, 'unknown labels use any and log a warning');
 console.log('PASS hint labels map to preferred windows and unknown labels fall back to any with a warning');
+
+assert.deepEqual(
+  adhkarHintsForFlags(null).map(({ label, reason }) => [label, reason]),
+  [
+    ['Morning adhkar', 'Open Faith > Dhikr to count'],
+    ['Evening adhkar', 'Open Faith > Dhikr to count'],
+    ['Before-sleep adhkar', 'Open Faith > Dhikr to count'],
+  ]
+);
+assert.deepEqual(
+  adhkarHintsForFlags({
+    morningAdhkar: true,
+    eveningAdhkar: false,
+    beforeSleepAdhkar: true,
+  }).map(({ label }) => label),
+  ['Evening adhkar']
+);
+console.log('PASS adhkar hints are generated only for false Faith log flags');
 
 function scheduledTask(overrides: Partial<ScheduledTask> & Pick<ScheduledTask, 'id' | 'time' | 'title'>): ScheduledTask {
   return {
@@ -94,6 +116,7 @@ function dependencies(
     async listTracks() { return []; },
     async listDueRoadmapTasks() { return []; },
     async listProvinceRows() { return []; },
+    async getFaithAdhkarFlags() { return null; },
     async listScheduleHistory() { return []; },
     async getPrayerTimes() { return prayers; },
     ...overrides,
@@ -180,6 +203,10 @@ assert.deepEqual(
 );
 assert.ok(emptyDay.tasks?.some((task) => task.kind === 'commitment' && task.locked));
 assert.ok(emptyDay.tasks?.some((task) => task.kind === 'track' && task.trackId === 'track-id'));
+assert.deepEqual(
+  emptyDay.tasks?.filter((task) => task.title.endsWith('adhkar')).map((task) => task.title).sort(),
+  ['Before-sleep adhkar', 'Evening adhkar', 'Morning adhkar']
+);
 assert.deepEqual(timeOrder(emptyDay.tasks ?? []), [...timeOrder(emptyDay.tasks ?? [])].sort());
 console.log('PASS full-day plan with no pre-existing items has the exact five legacy-shaped prayer entries');
 
