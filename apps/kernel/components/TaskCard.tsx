@@ -2,17 +2,8 @@
 
 import clsx from 'clsx';
 import { Check, Flag, RotateCcw } from 'lucide-react';
+import { getTaskProvincePresentation } from '@/lib/task-province-presentation';
 import type { ScheduledTask } from '@/lib/types';
-
-const PROVINCE_COLORS: Record<string, string> = {
-  faith: 'bg-emerald-500/10 text-emerald-400',
-  personal: 'bg-blue-500/10 text-blue-400',
-  work: 'bg-amber-500/10 text-amber-400',
-  roadmap: 'bg-purple-500/10 text-purple-400',
-  wealth: 'bg-yellow-500/10 text-yellow-400',
-  relationships: 'bg-pink-500/10 text-pink-400',
-  sk: 'bg-brand-500/10 text-brand-400',
-};
 
 export default function TaskCard({
   task,
@@ -30,6 +21,7 @@ export default function TaskCard({
   const isSkipped = task.status === 'skipped';
   const isRescheduled = task.status === 'rescheduled';
   const isNonActionable = task.kind === 'commitment' || task.locked === true;
+  const province = getTaskProvincePresentation(task.province);
 
   return (
     <div
@@ -62,8 +54,8 @@ export default function TaskCard({
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 flex-wrap">
           <span className="text-sm font-medium text-zinc-100">{task.title}</span>
-          <span className={clsx('px-1.5 py-0.5 rounded text-[10px] font-medium', PROVINCE_COLORS[task.province])}>
-            {task.province}
+          <span className={clsx('px-1.5 py-0.5 rounded text-[10px] font-medium', province.className)}>
+            {province.label}
           </span>
           {isMissed && (
             <span className="flex items-center gap-1 text-[10px] font-medium text-red-500">

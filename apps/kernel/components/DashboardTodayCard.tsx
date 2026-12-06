@@ -1,19 +1,29 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Check, Loader2, RefreshCw } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, Loader2, RefreshCw } from 'lucide-react';
+import { getDashboardTodayGroups } from '@/lib/dashboard-today';
+import { nowPKT } from '@/lib/time';
+import { getTaskProvincePresentation } from '@/lib/task-province-presentation';
 import type { ScheduledTask, TaskStatus } from '@/lib/types';
 
 interface TodayResponse {
   exists: boolean;
-  visible?: ScheduledTask[];
-  done?: ScheduledTask[];
+  tasks?: ScheduledTask[];
+  plannerMode?: boolean;
   currentPrayerWindow?: string | null;
 }
 
 interface GenerateResponse {
   confirmationRequired?: boolean;
   prompt?: string;
+}
+
+const MAX_EXPANDED_ROWS = 5;
+
+function timeRange(task: ScheduledTask): string {
+  const start = task.startTime ?? task.time;
+  return task.endTime ? `${start}–${task.endTime}` : `${start} PKT`;
 }
 
 export default function DashboardTodayCard({ onTicked }: { onTicked: () => Promise<void> }) {
@@ -24,6 +34,12 @@ export default function DashboardTodayCard({ onTicked }: { onTicked: () => Promi
   const [actionId, setActionId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [faithSyncWarning, setFaithSyncWarning] = useState(false);
+  const [nowMinute, setNowMinute] = useState(() => {
+    const now = nowPKT();
+    return now.getHours() * 60 + now.getMinutes();
+  });
+  const [earlierExpanded, setEarlierExpanded] = useState(false);
+  const [completedExpanded, setCompletedExpanded] = useState(false);
 
   const load = useCallback(async () => {
     setRefreshing(true);
@@ -32,6 +48,10 @@ export default function DashboardTodayCard({ onTicked }: { onTicked: () => Promi
       const result = await response.json() as TodayResponse & { error?: string };
       if (!response.ok) throw new Error(result.error ?? 'Unable to load today’s schedule.');
       setData(result);
+      setNowMinute(() => {
+        const now = nowPKT();
+        return now.getHours() * 60 + now.getMinutes();
+      });
       setError(null);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Unable to load today’s schedule.');
@@ -47,7 +67,7 @@ export default function DashboardTodayCard({ onTicked }: { onTicked: () => Promi
     return () => window.clearInterval(interval);
   }, [load]);
 
-  async function generate() {
+  async function generate(mode: 'full' | 'from-now' = 'full') {
     setRegenerating(true);
     setError(null);
     try {
@@ -57,7 +77,7 @@ export default function DashboardTodayCard({ onTicked }: { onTicked: () => Promi
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             force: true,
-            mode: 'full',
+            mode,
             ...(confirmedReplaceAi === undefined ? {} : { confirmedReplaceAi }),
           }),
         });
@@ -118,9 +138,55 @@ export default function DashboardTodayCard({ onTicked }: { onTicked: () => Promi
     }
   }
 
-  const visible = data?.visible ?? [];
-  const done = data?.done ?? [];
+  const groups = getDashboardTodayGroups(data?.tasks ?? [], nowMinute);
+  const primaryRows = groups.nowAndNext;
+  const rowBudget = Math.max(0, MAX_EXPANDED_ROWS - primaryRows.length);
+  const earlierRows = earlierExpanded ? groups.earlier.slice(0, rowBudget) : [];
+  const completedRows = completedExpanded
+    ? groups.completed.slice(0, Math.max(0, rowBudget - earlierRows.length))
+    : [];
   const controlsDisabled = loading || refreshing || regenerating || actionId !== null;
+
+  function taskRow(task: ScheduledTask, undo = false) {
+    const province = getTaskProvincePresentation(task.province);
+    return (
+      <li
+        key={task.id}
+        className="flex items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-950/40 px-3 py-3"
+      >
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-2">
+            <p className="truncate text-sm font-medium text-zinc-200">{task.title}</p>
+            <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${province.className}`}>
+              {province.label}
+            </span>
+          </div>
+          <p className="mt-0.5 text-[11px] text-zinc-500">{task.timeLabel} · {timeRange(task)}</p>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void updateTask(task.id, undo ? 'pending' : 'done')}
+            disabled={controlsDisabled}
+            className="flex items-center gap-1 rounded-lg bg-brand-500 px-2.5 py-1.5 text-xs font-medium text-zinc-950 disabled:opacity-50"
+          >
+            {actionId === task.id ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}
+            {undo ? 'Undo' : 'Done'}
+          </button>
+          {!undo && (
+            <button
+              type="button"
+              onClick={() => void updateTask(task.id, 'skipped')}
+              disabled={controlsDisabled}
+              className="rounded-lg border border-zinc-800 px-2.5 py-1.5 text-xs text-zinc-400 hover:text-zinc-100 disabled:opacity-50"
+            >
+              Skip
+            </button>
+          )}
+        </div>
+      </li>
+    );
+  }
 
   return (
     <section aria-label="Today" className="card space-y-4 p-5">
@@ -169,72 +235,75 @@ export default function DashboardTodayCard({ onTicked }: { onTicked: () => Promi
         </div>
       )}
 
-      {!loading && data?.exists && visible.length === 0 && (
-        <p className="text-sm text-zinc-500">No schedule items are visible right now.</p>
-      )}
+      {!loading && data?.exists && (
+        <>
+          <section aria-label="Now and next" className="space-y-2">
+            <h3 className="text-xs font-medium uppercase tracking-wide text-zinc-500">Now / next</h3>
+            {primaryRows.length > 0 ? (
+              <ul className="space-y-2">{primaryRows.map((task) => taskRow(task))}</ul>
+            ) : (
+              <p className="text-sm text-zinc-500">No items scheduled for now or next.</p>
+            )}
+          </section>
 
-      {!loading && visible.length > 0 && (
-        <ul className="space-y-2">
-          {visible.map((task) => (
-            <li
-              key={task.id}
-              className="flex items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-950/40 px-3 py-3"
-            >
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium text-zinc-200">{task.title}</p>
-                <p className="mt-0.5 text-[11px] text-zinc-500">
-                  {task.timeLabel} · {task.startTime ?? task.time} PKT
-                </p>
-              </div>
-              {!task.locked && task.kind !== 'commitment' && (
-                <div className="flex shrink-0 items-center gap-2">
+          {groups.earlier.length > 0 && (
+            <section className="rounded-xl border border-zinc-800">
+              <div className="flex items-center justify-between gap-2 px-3 py-2">
+                <button
+                  type="button"
+                  aria-expanded={earlierExpanded}
+                  onClick={() => setEarlierExpanded((value) => !value)}
+                  className="flex min-w-0 items-center gap-2 text-left text-xs font-medium text-zinc-500"
+                >
+                  {earlierExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                  Earlier today ({groups.earlier.length})
+                </button>
+                {data.plannerMode && (
                   <button
                     type="button"
-                    onClick={() => void updateTask(task.id, 'done')}
+                    onClick={() => void generate('from-now')}
                     disabled={controlsDisabled}
-                    className="flex items-center gap-1 rounded-lg bg-brand-500 px-2.5 py-1.5 text-xs font-medium text-zinc-950 disabled:opacity-50"
+                    className="shrink-0 rounded-lg border border-zinc-800 px-2.5 py-1.5 text-xs text-zinc-400 hover:text-zinc-100 disabled:opacity-50"
                   >
-                    {actionId === task.id ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}
-                    Done
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void updateTask(task.id, 'skipped')}
-                    disabled={controlsDisabled}
-                    className="rounded-lg border border-zinc-800 px-2.5 py-1.5 text-xs text-zinc-400 hover:text-zinc-100 disabled:opacity-50"
-                  >
-                    Skip
-                  </button>
-                </div>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {!loading && done.length > 0 && (
-        <details className="rounded-xl border border-zinc-800">
-          <summary className="cursor-pointer px-3 py-2 text-xs font-medium text-zinc-500">
-            Completed today ({done.length})
-          </summary>
-          <ul className="space-y-2 border-t border-zinc-800 p-3">
-            {done.map((task) => (
-              <li key={task.id} className="flex items-center gap-3">
-                <span className="min-w-0 flex-1 truncate text-sm text-zinc-500">{task.title}</span>
-                {!task.locked && task.kind !== 'commitment' && (
-                  <button
-                    type="button"
-                    onClick={() => void updateTask(task.id, 'pending')}
-                    disabled={controlsDisabled}
-                    className="rounded-lg border border-zinc-800 px-2.5 py-1.5 text-xs text-zinc-400 hover:text-zinc-100 disabled:opacity-50"
-                  >
-                    Undo
+                    {regenerating ? <Loader2 size={12} className="inline animate-spin" /> : null}
+                    Replan from now
                   </button>
                 )}
-              </li>
-            ))}
-          </ul>
-        </details>
+              </div>
+              {earlierExpanded && (
+                <div className="space-y-2 border-t border-zinc-800 p-3">
+                  {earlierRows.length > 0
+                    ? <ul className="space-y-2">{earlierRows.map((task) => taskRow(task))}</ul>
+                    : <p className="text-xs text-zinc-600">No more rows fit in the expanded view.</p>}
+                  {earlierRows.length < groups.earlier.length && (
+                    <p className="text-[11px] text-zinc-600">Showing {earlierRows.length} of {groups.earlier.length} to keep this card concise.</p>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
+
+          {groups.completed.length > 0 && (
+            <section className="rounded-xl border border-zinc-800">
+              <button
+                type="button"
+                aria-expanded={completedExpanded}
+                onClick={() => setCompletedExpanded((value) => !value)}
+                className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-zinc-500"
+              >
+                {completedExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                Completed today ({groups.completed.length})
+              </button>
+              {completedExpanded && (
+                <div className="space-y-2 border-t border-zinc-800 p-3">
+                  {completedRows.length > 0
+                    ? <ul className="space-y-2">{completedRows.map((task) => taskRow(task, true))}</ul>
+                    : <p className="text-xs text-zinc-600">No more rows fit in the expanded view.</p>}
+                </div>
+              )}
+            </section>
+          )}
+        </>
       )}
     </section>
   );

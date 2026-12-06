@@ -50,6 +50,7 @@ export interface FlexibleCandidate {
   priority?: number;
   minSessionMinutes?: number;
   preferredWindow?: PreferredWindow;
+  preferredStartMinute?: number;
 }
 
 export interface PlannedSession {
@@ -111,6 +112,7 @@ interface CandidateState {
   roadmapTaskId?: string;
   trackId?: string;
   preferredWindow?: PreferredWindow;
+  preferredStartMinute?: number;
   extra?: true;
 }
 
@@ -340,6 +342,7 @@ function createCandidateState(params: {
   roadmapTaskId?: string;
   trackId?: string;
   preferredWindow?: PreferredWindow;
+  preferredStartMinute?: number;
   extra?: true;
 }): CandidateState {
   return { ...params, remainingMinutes: params.minutes };
@@ -436,6 +439,7 @@ export function buildPlannerPlan(input: PlannerEngineInput): PlannerEngineResult
       maxSessionMinutes: Number.MAX_SAFE_INTEGER,
       priority: item.priority ?? 5,
       preferredWindow: item.preferredWindow,
+      preferredStartMinute: item.preferredStartMinute,
     }));
   }
 
@@ -509,9 +513,15 @@ export function buildPlannerPlan(input: PlannerEngineInput): PlannerEngineResult
     const preferred = candidate.preferredWindow
       ? preferredWindowRange(candidate.preferredWindow, wakeMinute, sleepMinute)
       : null;
-    let slots = availableSlots(gaps, input.settings.breakMinutes, placementBudget, preferred);
+    const preferredAfterStart = preferred && candidate.preferredStartMinute !== undefined
+      ? { ...preferred, start: Math.max(preferred.start, candidate.preferredStartMinute) }
+      : preferred;
+    let slots = availableSlots(gaps, input.settings.breakMinutes, placementBudget, preferredAfterStart);
     if (preferred && !slots.some((slot) => slot.available >= candidate.minSessionMinutes)) {
-      slots = availableSlots(gaps, input.settings.breakMinutes, placementBudget, null);
+      slots = availableSlots(gaps, input.settings.breakMinutes, placementBudget, preferred);
+      if (!slots.some((slot) => slot.available >= candidate.minSessionMinutes)) {
+        slots = availableSlots(gaps, input.settings.breakMinutes, placementBudget, null);
+      }
     }
     const slot = slots.find((value) =>
       value.available >= candidate.minSessionMinutes &&
@@ -675,24 +685,22 @@ export interface ExistingPlannerEntry {
   id: string;
   status: string;
   source?: string;
-  startTime?: string;
   locked?: boolean;
   kind?: string;
+  type?: string;
 }
 
 export function getReplaceablePlannerEntryIds(
   entries: ExistingPlannerEntry[],
-  mode: PlanMode,
-  nowMinute: number
+  mode: PlanMode
 ): string[] {
   return entries.filter((entry) => {
     if (entry.source !== 'planner') return false;
     if (entry.kind === 'commitment' && entry.locked) return true;
     if (entry.locked) return false;
     if (entry.status !== 'pending') return false;
-    if (mode === 'full') return true;
-    const start = entry.startTime ? parseTimeToMinutes(entry.startTime) : null;
-    return start !== null && start >= nowMinute;
+    if (entry.kind === 'prayer' || entry.type === 'prayer') return mode === 'full';
+    return true;
   }).map((entry) => entry.id);
 }
 

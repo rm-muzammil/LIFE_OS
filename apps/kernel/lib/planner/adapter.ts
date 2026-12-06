@@ -9,6 +9,7 @@ import {
   type PlannerTrack,
   type Province,
   type RoadmapTask,
+  type FaithDailyLog,
 } from '@/db/schema';
 import {
   buildPlannerPlan,
@@ -33,7 +34,13 @@ import {
   type PrayerTimesLookupSource,
 } from '@/lib/planner/prayer';
 import { resolvePrayerOnTimeUntil } from '@/lib/faith/schedule-link';
-import { buildProvinceContext, extractPendingTaskHints, resolvePrayerHideAfter } from '@/lib/scheduler';
+import { getDailyLog } from '@/lib/faith/daily-log';
+import {
+  buildProvinceContext,
+  extractPendingTaskHints,
+  resolvePrayerHideAfter,
+  type TaskHint,
+} from '@/lib/scheduler';
 import { getTask, updateTask } from '@/lib/roadmap/repo';
 import { refreshRoadmapProvinceScore } from '@/lib/roadmap/api';
 import { todayPKT } from '@/lib/time';
@@ -60,6 +67,9 @@ const HINT_ESTIMATES: Readonly<Record<string, number>> = {
   'Weekly review': 20,
   'Character ratings': 10,
   'Hadith reflection': 15,
+  'Morning adhkar': 10,
+  'Evening adhkar': 10,
+  'Before-sleep adhkar': 5,
 };
 
 const HINT_WINDOWS: Readonly<Record<string, PreferredWindow>> = {
@@ -80,7 +90,30 @@ const HINT_WINDOWS: Readonly<Record<string, PreferredWindow>> = {
   'Call parents': 'evening',
   'La ilaha illallah x100 + Subhanallahi x100': 'any',
   'Surah Al-Kahf': 'any',
+  'Morning adhkar': 'morning',
+  'Evening adhkar': 'afternoon',
+  'Before-sleep adhkar': 'night',
 };
+
+export type PlannerFaithAdhkarFlags = Pick<
+  FaithDailyLog,
+  'morningAdhkar' | 'eveningAdhkar' | 'beforeSleepAdhkar'
+>;
+
+export function adhkarHintsForFlags(flags: PlannerFaithAdhkarFlags | null): TaskHint[] {
+  const items = [
+    { key: 'morningAdhkar', label: 'Morning adhkar' },
+    { key: 'eveningAdhkar', label: 'Evening adhkar' },
+    { key: 'beforeSleepAdhkar', label: 'Before-sleep adhkar' },
+  ] as const;
+  return items
+    .filter(({ key }) => !flags?.[key])
+    .map(({ label }) => ({
+      province: 'faith',
+      label,
+      reason: 'Open Faith > Dhikr to count',
+    }));
+}
 
 export function preferredWindowForHintLabel(label: string): PreferredWindow {
   if (Object.prototype.hasOwnProperty.call(HINT_WINDOWS, label)) {
@@ -104,6 +137,7 @@ export interface PlannerAdapterDependencies {
   listTracks(userId: string): Promise<PlannerTrack[]>;
   listDueRoadmapTasks(userId: string, date: string): Promise<RoadmapTask[]>;
   listProvinceRows(userId: string): Promise<Province[]>;
+  getFaithAdhkarFlags(userId: string, date: string): Promise<PlannerFaithAdhkarFlags | null>;
   listScheduleHistory(userId: string, startDate: string, endDate: string): Promise<ScheduleHistoryRow[]>;
   getPrayerTimes(userId: string, date: string): Promise<PlannerPrayerTimes>;
 }
@@ -131,6 +165,16 @@ const defaultDependencies: PlannerAdapterDependencies = {
   async listProvinceRows(userId) {
     return db.select().from(provinces)
       .where(and(eq(provinces.userId, userId), eq(provinces.active, true)));
+  },
+  async getFaithAdhkarFlags(userId, date) {
+    const row = await getDailyLog(userId, date);
+    return row
+      ? {
+          morningAdhkar: row.morningAdhkar,
+          eveningAdhkar: row.eveningAdhkar,
+          beforeSleepAdhkar: row.beforeSleepAdhkar,
+        }
+      : null;
   },
   async listScheduleHistory(userId, startDate, endDate) {
     return db.select({ date: dailySchedule.date, tasks: dailySchedule.tasks }).from(dailySchedule)
@@ -236,57 +280,71 @@ export function mergePlannerScheduleTasks(params: {
   existing: ScheduledTask[];
   planned: ScheduledTask[];
   mode: 'full' | 'from-now';
-  now: string;
   replaceLegacyAi?: boolean;
 }): ScheduledTask[] {
-  const nowMinute = parseTimeToMinutes(params.now);
-  if (nowMinute === null) throw new RangeError('now must be a valid HH:MM time');
-
   const replaceableIds = new Set(getReplaceablePlannerEntryIds(
     params.existing.map((task) => ({
       id: task.id,
       status: task.status,
       source: task.source,
-      startTime: task.startTime,
       locked: task.locked,
       kind: task.kind,
+      type: task.type,
     })),
-    params.mode,
-    nowMinute
+    params.mode
   ));
-  const protectedPrayerNames = new Set(
-    params.existing
-      .filter((task) => task.source === 'planner' && task.kind === 'prayer' && task.status !== 'pending')
-      .map((task) => normalizedPrayerName(task.title))
-      .filter((name): name is PrayerName => name !== null)
-  );
-  const pendingPrayerIds = new Set(
-    params.existing
-      .filter((task) =>
-        task.source === 'planner' &&
-        task.kind === 'prayer' &&
-        task.status === 'pending' &&
-        normalizedPrayerName(task.title) !== null
-      )
-      .map((task) => task.id)
-  );
+  const keptById = new Set<string>();
   const kept = params.existing.filter((task) => {
     if (params.replaceLegacyAi && task.status === 'pending' && isAiTask(task) && !task.locked) {
       return false;
     }
-    if (pendingPrayerIds.has(task.id)) return false;
-    return !replaceableIds.has(task.id);
+    if (replaceableIds.has(task.id) || keptById.has(task.id)) return false;
+    keptById.add(task.id);
+    return true;
   });
 
-  const existingIds = new Set(kept.map((task) => task.id));
-  const additions = params.planned.filter((task) => {
+  const keptPrayerNames = new Set(
+    kept
+      .filter((task) => task.kind === 'prayer' || task.type === 'prayer')
+      .map((task) => normalizedPrayerName(task.title))
+      .filter((name): name is PrayerName => name !== null)
+  );
+  const keptIdentityKeys = new Set(
+    kept.map(scheduleIdentityKey).filter((key): key is string => key !== null)
+  );
+  const resultIds = new Set(kept.map((task) => task.id));
+  const resultIdentityKeys = new Set(keptIdentityKeys);
+  const additions: ScheduledTask[] = [];
+  for (const task of params.planned) {
+    if (resultIds.has(task.id)) continue;
     if (task.kind === 'prayer') {
       const prayerName = normalizedPrayerName(task.title);
-      if (prayerName && protectedPrayerNames.has(prayerName)) return false;
+      if (prayerName && keptPrayerNames.has(prayerName)) continue;
     }
-    return !existingIds.has(task.id);
-  });
+    const identityKey = scheduleIdentityKey(task);
+    if (identityKey && resultIdentityKeys.has(identityKey)) continue;
+    additions.push(task);
+    resultIds.add(task.id);
+    if (identityKey) resultIdentityKeys.add(identityKey);
+  }
   return stableSortTasks([...kept, ...additions]);
+}
+
+function normalizedTitle(title: string): string {
+  return title.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function scheduleIdentityKey(task: ScheduledTask): string | null {
+  if (task.roadmapTaskId) return `roadmap:${task.roadmapTaskId}`;
+  if (
+    task.kind === 'track' ||
+    task.trackId ||
+    task.kind === 'prayer' ||
+    task.type === 'prayer' ||
+    task.kind === 'commitment'
+  ) return null;
+  const title = normalizedTitle(task.title);
+  return title ? `hint:${title}` : null;
 }
 
 function mapRoadmapPriority(priority: string): number {
@@ -352,9 +410,10 @@ function toEngineSettings(settings: PlannerSettings): PlannerEngineSettings {
   };
 }
 
-function makeFlexibleCandidates(
+export function makeFlexibleCandidates(
   hints: ReturnType<typeof extractPendingTaskHints>,
-  minimumSessionMinutes: number
+  minimumSessionMinutes: number,
+  fajrBlockEndMinute?: number
 ): { candidates: FlexibleCandidate[]; provinceById: Map<string, TaskProvince> } {
   const candidates: FlexibleCandidate[] = [];
   const provinceById = new Map<string, TaskProvince>();
@@ -364,13 +423,19 @@ function makeFlexibleCandidates(
       ? HINT_ESTIMATES[hint.label]
       : minimumSessionMinutes;
     const id = `hint-${index + 1}`;
+    const preferredWindow = preferredWindowForHintLabel(hint.label);
     candidates.push({
       id,
       title: hint.label,
       description: hint.reason,
       minutes,
       minSessionMinutes: Math.min(minutes, minimumSessionMinutes),
-      preferredWindow: preferredWindowForHintLabel(hint.label),
+      preferredWindow,
+      ...(hint.province === 'faith' &&
+        preferredWindow === 'morning' &&
+        fajrBlockEndMinute !== undefined
+        ? { preferredStartMinute: fajrBlockEndMinute }
+        : {}),
     });
     provinceById.set(id, hint.province);
   });
@@ -583,12 +648,13 @@ export async function preparePlannerSchedule(
 
   const weekOffset = (weekdayForDate(params.date) - params.settings.weekStart + 7) % 7;
   const weekStartDate = addCalendarDays(params.date, -weekOffset);
-  const [commitments, exceptions, tracks, roadmapTasks, provinceRows, history] = await Promise.all([
+  const [commitments, exceptions, tracks, roadmapTasks, provinceRows, adhkarFlags, history] = await Promise.all([
     dependencies.listCommitments(params.userId),
     dependencies.listCommitmentExceptions(params.userId, params.date),
     dependencies.listTracks(params.userId),
     dependencies.listDueRoadmapTasks(params.userId, params.date),
     dependencies.listProvinceRows(params.userId),
+    dependencies.getFaithAdhkarFlags(params.userId, params.date),
     dependencies.listScheduleHistory(params.userId, weekStartDate, params.date),
   ]);
   const cancelledIds = new Set(exceptions.map((exception) => exception.commitmentId));
@@ -602,8 +668,18 @@ export async function preparePlannerSchedule(
   const weekday = weekdayForDate(params.date);
   const isFriday = weekday === 5;
   const isFastDay = weekday === 1 || weekday === 4;
-  const hints = extractPendingTaskHints(buildProvinceContext(provinceRows), { isFriday, isFastDay });
-  const flexible = makeFlexibleCandidates(hints, params.settings.minSessionMinutes);
+  const hints = [
+    ...extractPendingTaskHints(buildProvinceContext(provinceRows), { isFriday, isFastDay }),
+    ...adhkarHintsForFlags(adhkarFlags),
+  ];
+  const fajrBlockEndMinute = fixedBlocks.find(
+    (block) => block.kind === 'prayer' && block.prayer === 'fajr'
+  )?.endMinute;
+  const flexible = makeFlexibleCandidates(
+    hints,
+    params.settings.minSessionMinutes,
+    fajrBlockEndMinute
+  );
   const activeTracks = tracks.filter((track) => track.active);
   const roadmapById = new Map(roadmapTasks.map((task) => [task.id, task]));
   const tracksById = new Map(activeTracks.map((track) => [track.id, track]));
@@ -639,7 +715,6 @@ export async function preparePlannerSchedule(
     existing,
     planned,
     mode: params.mode,
-    now: params.now,
     replaceLegacyAi: hasDuplicate && Boolean(params.confirmedReplaceAi),
   });
   return {

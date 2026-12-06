@@ -433,6 +433,68 @@ assert.ok(minute(fallbackMulkSession.startTime) < 1260, 'unavailable night windo
 assertNoFixedOverlap(mulkFallback, mulkFallbackBlocks);
 console.log('PASS flexible hints prefer their window, fall back when blocked, avoid overlaps, and remain deterministic');
 
+const fajrBlock = {
+  id: 'fajr',
+  title: 'Fajr',
+  kind: 'prayer' as const,
+  startMinute: 320,
+  endMinute: 340,
+};
+const postFajrBlocks = [
+  fajrBlock,
+  { id: 'later-commitment', title: 'Commitment', kind: 'commitment' as const, startMinute: 360, endMinute: 400 },
+];
+const morningFaithCandidate = {
+  id: 'verse',
+  title: 'Daily verse memorization',
+  description: 'faith hint',
+  minutes: 20,
+  minSessionMinutes: 20,
+  preferredWindow: 'morning' as const,
+  preferredStartMinute: fajrBlock.endMinute,
+};
+const postFajrPlan = buildPlannerPlan(makeInput({
+  date: '2024-01-07',
+  fixedBlocks: postFajrBlocks,
+  flexibleItems: [morningFaithCandidate],
+}));
+const postFajrSession = postFajrPlan.sessions.find((session) => session.title === morningFaithCandidate.title);
+assert.equal(postFajrSession?.startTime, '05:40');
+assertNoFixedOverlap(postFajrPlan, postFajrBlocks);
+
+const morningFallbackBlocks = [
+  fajrBlock,
+  { id: 'morning-commitment', title: 'Commitment', kind: 'commitment' as const, startMinute: 340, endMinute: 660 },
+];
+const morningFallbackPlan = buildPlannerPlan(makeInput({
+  date: '2024-01-07',
+  fixedBlocks: morningFallbackBlocks,
+  flexibleItems: [morningFaithCandidate],
+}));
+assert.equal(
+  morningFallbackPlan.sessions.find((session) => session.title === morningFaithCandidate.title)?.startTime,
+  '05:00',
+  'when no post-Fajr gap fits, the remaining morning gap is considered'
+);
+assertNoFixedOverlap(morningFallbackPlan, morningFallbackBlocks);
+
+const anyWindowFallbackBlocks = [
+  fajrBlock,
+  { id: 'morning-commitment', title: 'Commitment', kind: 'commitment' as const, startMinute: 340, endMinute: 660 },
+];
+const anyWindowFallbackPlan = buildPlannerPlan(makeInput({
+  date: '2024-01-07',
+  fixedBlocks: anyWindowFallbackBlocks,
+  flexibleItems: [{ ...morningFaithCandidate, minutes: 25, minSessionMinutes: 25 }],
+}));
+assert.equal(
+  anyWindowFallbackPlan.sessions.find((session) => session.title === morningFaithCandidate.title)?.startTime,
+  '11:00',
+  'when no morning gap fits, placement falls back to any available gap'
+);
+assertNoFixedOverlap(anyWindowFallbackPlan, anyWindowFallbackBlocks);
+console.log('PASS Faith morning items prefer after Fajr, then morning fallback, then any gap without overlaps');
+
 const weekdayPlan = buildPlannerPlan(makeInput({
   tracks: [track({ allowedWeekdays: 1 << 5, weeklyTargetMinutes: 300 })],
 }));
@@ -448,19 +510,25 @@ assert.ok(overbookedPlan.dropped.some((item) => item.reason === 'overbooked'));
 console.log('PASS overbooked day returns a dropped list');
 
 const replaceable = getReplaceablePlannerEntryIds([
-  { id: 'done', status: 'done', source: 'planner', startTime: '13:00' },
-  { id: 'past', status: 'pending', source: 'planner', startTime: '11:00' },
-  { id: 'locked', status: 'pending', source: 'planner', startTime: '14:00', locked: true },
-  { id: 'manual', status: 'pending', source: 'manual', startTime: '14:00' },
-  { id: 'future', status: 'pending', source: 'planner', startTime: '15:00' },
-], 'from-now', 720);
-assert.deepEqual(replaceable, ['future']);
+  { id: 'done', status: 'done', source: 'planner' },
+  { id: 'skipped', status: 'skipped', source: 'planner' },
+  { id: 'missed', status: 'missed', source: 'planner' },
+  { id: 'rescheduled', status: 'rescheduled', source: 'planner' },
+  { id: 'overdue', status: 'pending', source: 'planner', kind: 'flexible' },
+  { id: 'in-progress', status: 'pending', source: 'planner', kind: 'flexible' },
+  { id: 'pending-prayer', status: 'pending', source: 'planner', kind: 'prayer', type: 'prayer' },
+  { id: 'locked', status: 'pending', source: 'planner', locked: true },
+  { id: 'commitment', status: 'skipped', source: 'planner', locked: true, kind: 'commitment' },
+  { id: 'manual', status: 'pending', source: 'manual', kind: 'flexible' },
+], 'from-now');
+assert.deepEqual(replaceable, ['overdue', 'in-progress', 'commitment']);
 assert.deepEqual(getReplaceablePlannerEntryIds([
-  { id: 'past', status: 'pending', source: 'planner', startTime: '11:00' },
-  { id: 'locked', status: 'pending', source: 'planner', startTime: '14:00', locked: true },
-  { id: 'future', status: 'pending', source: 'planner', startTime: '15:00' },
-], 'full', 720), ['past', 'future']);
-console.log('PASS full/from-now replacement respects source, status, lock, and time boundaries');
+  { id: 'pending-flexible', status: 'pending', source: 'planner', kind: 'flexible' },
+  { id: 'pending-prayer', status: 'pending', source: 'planner', kind: 'prayer', type: 'prayer' },
+  { id: 'locked-prayer', status: 'pending', source: 'planner', kind: 'prayer', locked: true },
+  { id: 'done', status: 'done', source: 'planner', kind: 'flexible' },
+], 'full'), ['pending-flexible', 'pending-prayer']);
+console.log('PASS replacement rules cover overdue pending items, prayer exceptions, locks, and protected statuses');
 
 const deterministicInput = makeInput({
   roadmapTasks: [
