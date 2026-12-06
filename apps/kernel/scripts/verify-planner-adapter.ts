@@ -12,6 +12,7 @@ import {
 } from '@/lib/planner/adapter';
 import { buildPlannerPlan, type PlannerEngineInput } from '@/lib/planner/engine';
 import { DEFAULT_PLANNER_SETTINGS, type PlannerCommitmentRow, type PlannerTrackRow, type PrayerTimes } from '@/lib/planner/types';
+import type { Province } from '@/db/schema';
 import { weekdayForDate } from '@/lib/planner/time';
 import { todayPKT } from '@/lib/time';
 import type { ScheduledTask } from '@/lib/types';
@@ -373,11 +374,12 @@ const fromNow = await preparePlannerSchedule(
   dependencies(protectedExisting)
 );
 const fromNowIds = new Set((fromNow.tasks ?? []).map((task) => task.id));
-for (const id of ['done-planner', 'past-planner', 'locked-planner', 'manual-item', 'ai-item']) {
+for (const id of ['done-planner', 'locked-planner', 'manual-item', 'ai-item']) {
   assert.ok(fromNowIds.has(id), `${id} must be preserved`);
 }
+assert.ok(!fromNowIds.has('past-planner'), 'overdue pending planner items are replaced too');
 assert.ok(!fromNowIds.has('replace-planner'));
-console.log('PASS from-now replan preserves done, past, locked, manual, and AI items');
+console.log('PASS from-now replan replaces all pending planner items and preserves protected items');
 
 const linked = scheduledTask({
   id: 'linked-roadmap',
@@ -428,11 +430,196 @@ const merged = mergePlannerScheduleTasks({
   existing: mergeInput,
   planned: [scheduledTask({ id: 'new', time: '10:15', title: 'New', startTime: '10:15', source: 'planner' })],
   mode: 'from-now',
-  now,
 });
 assert.deepEqual(merged.map((task) => task.id), ['done', 'new', 'locked', 'ai', 'manual']);
 assert.deepEqual(timeOrder(merged), ['08:00', '10:15', '11:00', '12:00', '13:00']);
-console.log('PASS merge keeps protected items, replaces only eligible planner items, and sorts by time');
+console.log('PASS merge keeps protected items, re-plans pending items, and sorts by time');
+
+const overdueHint = scheduledTask({
+  id: 'overdue-islamic-study',
+  time: '15:11',
+  startTime: '15:11',
+  endTime: '15:26',
+  title: 'Islamic study',
+  source: 'planner',
+  kind: 'flexible',
+});
+const firstReplan = mergePlannerScheduleTasks({
+  existing: [overdueHint],
+  planned: [scheduledTask({
+    id: 'islamic-study-1511',
+    time: '15:11',
+    startTime: '15:11',
+    endTime: '15:26',
+    title: 'Islamic study',
+    source: 'planner',
+    kind: 'flexible',
+  })],
+  mode: 'from-now',
+});
+assert.equal(firstReplan.length, 1);
+assert.equal(firstReplan[0].id, 'islamic-study-1511');
+const secondReplanPlanned = [scheduledTask({
+  id: 'islamic-study-2055',
+  time: '20:55',
+  startTime: '20:55',
+  endTime: '21:10',
+  title: 'Islamic study',
+  source: 'planner',
+  kind: 'flexible',
+})];
+const secondReplan = mergePlannerScheduleTasks({
+  existing: firstReplan,
+  planned: secondReplanPlanned,
+  mode: 'from-now',
+});
+assert.equal(secondReplan.length, 1);
+assert.equal(secondReplan[0].id, 'islamic-study-2055');
+assert.equal(secondReplan[0].startTime, '20:55');
+assert.deepEqual(
+  secondReplan,
+  mergePlannerScheduleTasks({
+    existing: firstReplan,
+    planned: secondReplanPlanned,
+    mode: 'from-now',
+  })
+);
+console.log('PASS repeated from-now replans move overdue hints without duplicate titles and are deterministic');
+
+const inProgressReplan = mergePlannerScheduleTasks({
+  existing: [scheduledTask({
+    id: 'in-progress',
+    time: '15:00',
+    startTime: '15:00',
+    endTime: '15:45',
+    title: 'La ilaha illallah x100 + Subhanallahi x100',
+    source: 'planner',
+    kind: 'flexible',
+  })],
+  planned: [scheduledTask({
+    id: 'dhikr-new-slot',
+    time: '16:00',
+    startTime: '16:00',
+    endTime: '16:10',
+    title: 'La ilaha illallah x100 + Subhanallahi x100',
+    source: 'planner',
+    kind: 'flexible',
+  })],
+  mode: 'from-now',
+});
+assert.equal(inProgressReplan.length, 1);
+assert.equal(inProgressReplan[0].id, 'dhikr-new-slot');
+console.log('PASS a pending item in progress is re-planned without duplication');
+
+const protectedHintStatuses = (['done', 'skipped', 'missed', 'rescheduled'] as const).map((status) =>
+  scheduledTask({
+    id: `protected-${status}`,
+    time: '08:00',
+    title: 'Islamic   study',
+    startTime: '08:00',
+    source: 'planner',
+    kind: 'flexible',
+    status,
+  })
+);
+const protectedHintsMerged = mergePlannerScheduleTasks({
+  existing: protectedHintStatuses,
+  planned: [scheduledTask({
+    id: 'would-duplicate-hint',
+    time: '18:00',
+    startTime: '18:00',
+    title: ' islamic study ',
+    source: 'planner',
+    kind: 'flexible',
+  })],
+  mode: 'from-now',
+});
+assert.deepEqual(protectedHintsMerged, protectedHintStatuses);
+console.log('PASS done, skipped, missed, and rescheduled hints are kept and suppress title duplicates');
+
+const prayerReplan = mergePlannerScheduleTasks({
+  existing: [
+    scheduledTask({
+      id: 'pending-past-fajr',
+      time: '05:20',
+      startTime: '05:20',
+      title: 'Pray Fajr',
+      source: 'planner',
+      kind: 'prayer',
+      type: 'prayer',
+    }),
+    scheduledTask({
+      id: 'missed-dhuhr',
+      time: '13:00',
+      startTime: '13:00',
+      title: 'Pray Dhuhr',
+      source: 'planner',
+      kind: 'prayer',
+      type: 'prayer',
+      status: 'missed',
+    }),
+  ],
+  planned: [
+    scheduledTask({
+      id: 'new-fajr',
+      time: '05:30',
+      startTime: '05:30',
+      title: 'Pray Fajr',
+      source: 'planner',
+      kind: 'prayer',
+      type: 'prayer',
+    }),
+    scheduledTask({
+      id: 'new-dhuhr',
+      time: '13:10',
+      startTime: '13:10',
+      title: 'Pray Dhuhr',
+      source: 'planner',
+      kind: 'prayer',
+      type: 'prayer',
+    }),
+  ],
+  mode: 'from-now',
+});
+assert.deepEqual(prayerReplan.map((task) => task.id), ['pending-past-fajr', 'missed-dhuhr']);
+console.log('PASS from-now keeps pending prayers and suppresses regenerated completed or missed prayers');
+
+const regeneratedCommitment = mergePlannerScheduleTasks({
+  existing: [scheduledTask({
+    id: 'one-commitment',
+    time: '11:00',
+    startTime: '11:00',
+    title: 'Old commitment',
+    source: 'planner',
+    kind: 'commitment',
+    locked: true,
+    status: 'skipped',
+  })],
+  planned: [
+    scheduledTask({
+      id: 'one-commitment',
+      time: '12:00',
+      startTime: '12:00',
+      title: 'New commitment',
+      source: 'planner',
+      kind: 'commitment',
+      locked: true,
+    }),
+    scheduledTask({
+      id: 'one-commitment',
+      time: '12:00',
+      startTime: '12:00',
+      title: 'Duplicate commitment',
+      source: 'planner',
+      kind: 'commitment',
+      locked: true,
+    }),
+  ],
+  mode: 'from-now',
+});
+assert.equal(regeneratedCommitment.length, 1);
+assert.equal(regeneratedCommitment[0].title, 'New commitment');
+console.log('PASS commitments are regenerated once and duplicate ids never survive merge');
 
 const statusMerge = mergePlannerScheduleTasks({
   existing: [
@@ -528,7 +715,6 @@ const statusMerge = mergePlannerScheduleTasks({
     }),
   ],
   mode: 'full',
-  now,
 });
 assert.equal(statusMerge.find((task) => task.id === 'skipped-session')?.status, 'skipped');
 assert.equal(statusMerge.find((task) => task.id === 'done-session')?.status, 'done');
@@ -539,6 +725,58 @@ assert.equal(statusMerge.find((task) => task.id === 'missed-fajr')?.status, 'mis
 assert.equal(statusMerge.find((task) => task.id === 'commitment-refresh')?.title, 'Fresh commitment');
 assert.equal(statusMerge.find((task) => task.id === 'commitment-refresh')?.status, 'pending');
 console.log('PASS full replan preserves skipped, missed, and done items, replaces pending items, and refreshes commitments');
+
+const faithProvince: Province = {
+  id: 'faith-province',
+  userId: 'fixture-user',
+  name: 'Faith',
+  slug: 'faith',
+  url: '',
+  apiKeyHash: '',
+  pullSecret: '',
+  weight: 1,
+  active: true,
+  cachedScore: 0,
+  cachedDetails: {
+    tafseerDone: true,
+    verseDone: true,
+    mulkDone: true,
+    dhikrDone: true,
+    islamicStudyMinutes: 0,
+  },
+  cachedAt: new Date(),
+  lastPushedAt: null,
+  lastPulledAt: null,
+  createdAt: new Date(),
+};
+const blockedHintPlan = await preparePlannerSchedule(
+  {
+    userId: 'fixture-user',
+    date,
+    mode: 'from-now',
+    now: '22:50',
+    settings,
+  },
+  dependencies([
+    scheduledTask({
+      id: 'removed-islamic-study',
+      time: '15:11',
+      startTime: '15:11',
+      title: 'Islamic study',
+      source: 'planner',
+      kind: 'flexible',
+    }),
+  ], {
+    async listProvinceRows() { return [faithProvince]; },
+    async getFaithAdhkarFlags() {
+      return { morningAdhkar: true, eveningAdhkar: true, beforeSleepAdhkar: true };
+    },
+  })
+);
+assert.ok(!('error' in blockedHintPlan));
+assert.ok(blockedHintPlan.dropped.some((item) => item.title === 'Islamic study'));
+assert.ok(!blockedHintPlan.tasks?.some((task) => task.title === 'Islamic study'));
+console.log('PASS removed but unplaceable pending hints are returned in the dropped list');
 
 const shortFlexiblePlan = buildPlannerPlan({
   date,

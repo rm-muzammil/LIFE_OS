@@ -685,24 +685,22 @@ export interface ExistingPlannerEntry {
   id: string;
   status: string;
   source?: string;
-  startTime?: string;
   locked?: boolean;
   kind?: string;
+  type?: string;
 }
 
 export function getReplaceablePlannerEntryIds(
   entries: ExistingPlannerEntry[],
-  mode: PlanMode,
-  nowMinute: number
+  mode: PlanMode
 ): string[] {
   return entries.filter((entry) => {
     if (entry.source !== 'planner') return false;
     if (entry.kind === 'commitment' && entry.locked) return true;
     if (entry.locked) return false;
     if (entry.status !== 'pending') return false;
-    if (mode === 'full') return true;
-    const start = entry.startTime ? parseTimeToMinutes(entry.startTime) : null;
-    return start !== null && start >= nowMinute;
+    if (entry.kind === 'prayer' || entry.type === 'prayer') return mode === 'full';
+    return true;
   }).map((entry) => entry.id);
 }
 

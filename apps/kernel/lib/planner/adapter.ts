@@ -280,57 +280,71 @@ export function mergePlannerScheduleTasks(params: {
   existing: ScheduledTask[];
   planned: ScheduledTask[];
   mode: 'full' | 'from-now';
-  now: string;
   replaceLegacyAi?: boolean;
 }): ScheduledTask[] {
-  const nowMinute = parseTimeToMinutes(params.now);
-  if (nowMinute === null) throw new RangeError('now must be a valid HH:MM time');
-
   const replaceableIds = new Set(getReplaceablePlannerEntryIds(
     params.existing.map((task) => ({
       id: task.id,
       status: task.status,
       source: task.source,
-      startTime: task.startTime,
       locked: task.locked,
       kind: task.kind,
+      type: task.type,
     })),
-    params.mode,
-    nowMinute
+    params.mode
   ));
-  const protectedPrayerNames = new Set(
-    params.existing
-      .filter((task) => task.source === 'planner' && task.kind === 'prayer' && task.status !== 'pending')
-      .map((task) => normalizedPrayerName(task.title))
-      .filter((name): name is PrayerName => name !== null)
-  );
-  const pendingPrayerIds = new Set(
-    params.existing
-      .filter((task) =>
-        task.source === 'planner' &&
-        task.kind === 'prayer' &&
-        task.status === 'pending' &&
-        normalizedPrayerName(task.title) !== null
-      )
-      .map((task) => task.id)
-  );
+  const keptById = new Set<string>();
   const kept = params.existing.filter((task) => {
     if (params.replaceLegacyAi && task.status === 'pending' && isAiTask(task) && !task.locked) {
       return false;
     }
-    if (pendingPrayerIds.has(task.id)) return false;
-    return !replaceableIds.has(task.id);
+    if (replaceableIds.has(task.id) || keptById.has(task.id)) return false;
+    keptById.add(task.id);
+    return true;
   });
 
-  const existingIds = new Set(kept.map((task) => task.id));
-  const additions = params.planned.filter((task) => {
+  const keptPrayerNames = new Set(
+    kept
+      .filter((task) => task.kind === 'prayer' || task.type === 'prayer')
+      .map((task) => normalizedPrayerName(task.title))
+      .filter((name): name is PrayerName => name !== null)
+  );
+  const keptIdentityKeys = new Set(
+    kept.map(scheduleIdentityKey).filter((key): key is string => key !== null)
+  );
+  const resultIds = new Set(kept.map((task) => task.id));
+  const resultIdentityKeys = new Set(keptIdentityKeys);
+  const additions: ScheduledTask[] = [];
+  for (const task of params.planned) {
+    if (resultIds.has(task.id)) continue;
     if (task.kind === 'prayer') {
       const prayerName = normalizedPrayerName(task.title);
-      if (prayerName && protectedPrayerNames.has(prayerName)) return false;
+      if (prayerName && keptPrayerNames.has(prayerName)) continue;
     }
-    return !existingIds.has(task.id);
-  });
+    const identityKey = scheduleIdentityKey(task);
+    if (identityKey && resultIdentityKeys.has(identityKey)) continue;
+    additions.push(task);
+    resultIds.add(task.id);
+    if (identityKey) resultIdentityKeys.add(identityKey);
+  }
   return stableSortTasks([...kept, ...additions]);
+}
+
+function normalizedTitle(title: string): string {
+  return title.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function scheduleIdentityKey(task: ScheduledTask): string | null {
+  if (task.roadmapTaskId) return `roadmap:${task.roadmapTaskId}`;
+  if (
+    task.kind === 'track' ||
+    task.trackId ||
+    task.kind === 'prayer' ||
+    task.type === 'prayer' ||
+    task.kind === 'commitment'
+  ) return null;
+  const title = normalizedTitle(task.title);
+  return title ? `hint:${title}` : null;
 }
 
 function mapRoadmapPriority(priority: string): number {
@@ -701,7 +715,6 @@ export async function preparePlannerSchedule(
     existing,
     planned,
     mode: params.mode,
-    now: params.now,
     replaceLegacyAi: hasDuplicate && Boolean(params.confirmedReplaceAi),
   });
   return {

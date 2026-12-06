@@ -510,19 +510,25 @@ assert.ok(overbookedPlan.dropped.some((item) => item.reason === 'overbooked'));
 console.log('PASS overbooked day returns a dropped list');
 
 const replaceable = getReplaceablePlannerEntryIds([
-  { id: 'done', status: 'done', source: 'planner', startTime: '13:00' },
-  { id: 'past', status: 'pending', source: 'planner', startTime: '11:00' },
-  { id: 'locked', status: 'pending', source: 'planner', startTime: '14:00', locked: true },
-  { id: 'manual', status: 'pending', source: 'manual', startTime: '14:00' },
-  { id: 'future', status: 'pending', source: 'planner', startTime: '15:00' },
-], 'from-now', 720);
-assert.deepEqual(replaceable, ['future']);
+  { id: 'done', status: 'done', source: 'planner' },
+  { id: 'skipped', status: 'skipped', source: 'planner' },
+  { id: 'missed', status: 'missed', source: 'planner' },
+  { id: 'rescheduled', status: 'rescheduled', source: 'planner' },
+  { id: 'overdue', status: 'pending', source: 'planner', kind: 'flexible' },
+  { id: 'in-progress', status: 'pending', source: 'planner', kind: 'flexible' },
+  { id: 'pending-prayer', status: 'pending', source: 'planner', kind: 'prayer', type: 'prayer' },
+  { id: 'locked', status: 'pending', source: 'planner', locked: true },
+  { id: 'commitment', status: 'skipped', source: 'planner', locked: true, kind: 'commitment' },
+  { id: 'manual', status: 'pending', source: 'manual', kind: 'flexible' },
+], 'from-now');
+assert.deepEqual(replaceable, ['overdue', 'in-progress', 'commitment']);
 assert.deepEqual(getReplaceablePlannerEntryIds([
-  { id: 'past', status: 'pending', source: 'planner', startTime: '11:00' },
-  { id: 'locked', status: 'pending', source: 'planner', startTime: '14:00', locked: true },
-  { id: 'future', status: 'pending', source: 'planner', startTime: '15:00' },
-], 'full', 720), ['past', 'future']);
-console.log('PASS full/from-now replacement respects source, status, lock, and time boundaries');
+  { id: 'pending-flexible', status: 'pending', source: 'planner', kind: 'flexible' },
+  { id: 'pending-prayer', status: 'pending', source: 'planner', kind: 'prayer', type: 'prayer' },
+  { id: 'locked-prayer', status: 'pending', source: 'planner', kind: 'prayer', locked: true },
+  { id: 'done', status: 'done', source: 'planner', kind: 'flexible' },
+], 'full'), ['pending-flexible', 'pending-prayer']);
+console.log('PASS replacement rules cover overdue pending items, prayer exceptions, locks, and protected statuses');
 
 const deterministicInput = makeInput({
   roadmapTasks: [
