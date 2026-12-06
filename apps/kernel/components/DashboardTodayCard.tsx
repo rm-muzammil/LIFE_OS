@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Check, ChevronDown, ChevronUp, Loader2, RefreshCw } from 'lucide-react';
 import { getDashboardTodayGroups } from '@/lib/dashboard-today';
 import { nowPKT } from '@/lib/time';
+import { getTaskProvincePresentation } from '@/lib/task-province-presentation';
 import type { ScheduledTask, TaskStatus } from '@/lib/types';
 
 interface TodayResponse {
@@ -147,13 +148,19 @@ export default function DashboardTodayCard({ onTicked }: { onTicked: () => Promi
   const controlsDisabled = loading || refreshing || regenerating || actionId !== null;
 
   function taskRow(task: ScheduledTask, undo = false) {
+    const province = getTaskProvincePresentation(task.province);
     return (
       <li
         key={task.id}
         className="flex items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-950/40 px-3 py-3"
       >
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium text-zinc-200">{task.title}</p>
+          <div className="flex min-w-0 items-center gap-2">
+            <p className="truncate text-sm font-medium text-zinc-200">{task.title}</p>
+            <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${province.className}`}>
+              {province.label}
+            </span>
+          </div>
           <p className="mt-0.5 text-[11px] text-zinc-500">{task.timeLabel} · {timeRange(task)}</p>
         </div>
         <div className="flex shrink-0 items-center gap-2">

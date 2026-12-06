@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { getDashboardTodayGroups } from '@/lib/dashboard-today';
+import { getTaskProvincePresentation } from '@/lib/task-province-presentation';
 import type { ScheduledTask } from '@/lib/types';
 
 function task(
@@ -47,4 +48,5 @@ assert.deepEqual(
 );
 assert.deepEqual(groups.earlier.map((item) => item.id), ['earlier']);
 assert.deepEqual(groups.completed.map((item) => item.id), ['done']);
+assert.equal(getTaskProvincePresentation('sk').label, 'Learning');
 console.log('PASS dashboard Today groups active items, next two, earlier pending, and completed by time');
