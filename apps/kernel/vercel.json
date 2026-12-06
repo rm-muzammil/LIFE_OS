@@ -1,16 +1,8 @@
 {
-  "crons": [
-    {
-      "path": "/api/cron/pull-provinces",
-      "schedule": "0 18 * * *"
-    },
-    {
-      "path": "/api/cron/generate-schedule",
-      "schedule": "0 19 * * *"
-    },
-    {
-      "path": "/api/cron/generate-schedule",
-      "schedule": "0 20 * * *"
-    }
-  ]
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "schedules": {
+    "pull-provinces": { "schedule": "0 18 * * *", "path": "/api/cron/pull-provinces", "requestMethod": "GET" },
+    "generate-schedule-main": { "schedule": "0 19 * * *", "path": "/api/cron/generate-schedule", "requestMethod": "GET" },
+    "generate-schedule-retry": { "schedule": "0 20 * * *", "path": "/api/cron/generate-schedule", "requestMethod": "GET" }
+  }
 }
