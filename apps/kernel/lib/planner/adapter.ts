@@ -396,9 +396,10 @@ function toEngineSettings(settings: PlannerSettings): PlannerEngineSettings {
   };
 }
 
-function makeFlexibleCandidates(
+export function makeFlexibleCandidates(
   hints: ReturnType<typeof extractPendingTaskHints>,
-  minimumSessionMinutes: number
+  minimumSessionMinutes: number,
+  fajrBlockEndMinute?: number
 ): { candidates: FlexibleCandidate[]; provinceById: Map<string, TaskProvince> } {
   const candidates: FlexibleCandidate[] = [];
   const provinceById = new Map<string, TaskProvince>();
@@ -408,13 +409,19 @@ function makeFlexibleCandidates(
       ? HINT_ESTIMATES[hint.label]
       : minimumSessionMinutes;
     const id = `hint-${index + 1}`;
+    const preferredWindow = preferredWindowForHintLabel(hint.label);
     candidates.push({
       id,
       title: hint.label,
       description: hint.reason,
       minutes,
       minSessionMinutes: Math.min(minutes, minimumSessionMinutes),
-      preferredWindow: preferredWindowForHintLabel(hint.label),
+      preferredWindow,
+      ...(hint.province === 'faith' &&
+        preferredWindow === 'morning' &&
+        fajrBlockEndMinute !== undefined
+        ? { preferredStartMinute: fajrBlockEndMinute }
+        : {}),
     });
     provinceById.set(id, hint.province);
   });
@@ -651,7 +658,14 @@ export async function preparePlannerSchedule(
     ...extractPendingTaskHints(buildProvinceContext(provinceRows), { isFriday, isFastDay }),
     ...adhkarHintsForFlags(adhkarFlags),
   ];
-  const flexible = makeFlexibleCandidates(hints, params.settings.minSessionMinutes);
+  const fajrBlockEndMinute = fixedBlocks.find(
+    (block) => block.kind === 'prayer' && block.prayer === 'fajr'
+  )?.endMinute;
+  const flexible = makeFlexibleCandidates(
+    hints,
+    params.settings.minSessionMinutes,
+    fajrBlockEndMinute
+  );
   const activeTracks = tracks.filter((track) => track.active);
   const roadmapById = new Map(roadmapTasks.map((task) => [task.id, task]));
   const tracksById = new Map(activeTracks.map((track) => [track.id, track]));

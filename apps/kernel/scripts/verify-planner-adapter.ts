@@ -4,6 +4,7 @@ import {
   adhkarHintsForFlags,
   applyRoadmapScheduleSync,
   hasLegacyAiPrayerDuplicate,
+  makeFlexibleCandidates,
   mergePlannerScheduleTasks,
   preparePlannerSchedule,
   preferredWindowForHintLabel,
@@ -88,6 +89,22 @@ assert.deepEqual(
   ['Evening adhkar']
 );
 console.log('PASS adhkar hints are generated only for false Faith log flags');
+const faithMorningCandidate = makeFlexibleCandidates(
+  [{ province: 'faith', label: 'Daily verse memorization', reason: 'not done' }],
+  25,
+  340
+).candidates[0];
+assert.equal(faithMorningCandidate.preferredWindow, 'morning');
+assert.equal(faithMorningCandidate.preferredStartMinute, 340);
+assert.equal(
+  makeFlexibleCandidates(
+    [{ province: 'work', label: 'Deep work block', reason: 'not logged' }],
+    25,
+    340
+  ).candidates[0].preferredStartMinute,
+  undefined
+);
+console.log('PASS only Faith morning hints receive the Fajr-block start boundary');
 
 function scheduledTask(overrides: Partial<ScheduledTask> & Pick<ScheduledTask, 'id' | 'time' | 'title'>): ScheduledTask {
   return {

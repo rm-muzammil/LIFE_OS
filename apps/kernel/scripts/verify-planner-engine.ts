@@ -433,6 +433,68 @@ assert.ok(minute(fallbackMulkSession.startTime) < 1260, 'unavailable night windo
 assertNoFixedOverlap(mulkFallback, mulkFallbackBlocks);
 console.log('PASS flexible hints prefer their window, fall back when blocked, avoid overlaps, and remain deterministic');
 
+const fajrBlock = {
+  id: 'fajr',
+  title: 'Fajr',
+  kind: 'prayer' as const,
+  startMinute: 320,
+  endMinute: 340,
+};
+const postFajrBlocks = [
+  fajrBlock,
+  { id: 'later-commitment', title: 'Commitment', kind: 'commitment' as const, startMinute: 360, endMinute: 400 },
+];
+const morningFaithCandidate = {
+  id: 'verse',
+  title: 'Daily verse memorization',
+  description: 'faith hint',
+  minutes: 20,
+  minSessionMinutes: 20,
+  preferredWindow: 'morning' as const,
+  preferredStartMinute: fajrBlock.endMinute,
+};
+const postFajrPlan = buildPlannerPlan(makeInput({
+  date: '2024-01-07',
+  fixedBlocks: postFajrBlocks,
+  flexibleItems: [morningFaithCandidate],
+}));
+const postFajrSession = postFajrPlan.sessions.find((session) => session.title === morningFaithCandidate.title);
+assert.equal(postFajrSession?.startTime, '05:40');
+assertNoFixedOverlap(postFajrPlan, postFajrBlocks);
+
+const morningFallbackBlocks = [
+  fajrBlock,
+  { id: 'morning-commitment', title: 'Commitment', kind: 'commitment' as const, startMinute: 340, endMinute: 660 },
+];
+const morningFallbackPlan = buildPlannerPlan(makeInput({
+  date: '2024-01-07',
+  fixedBlocks: morningFallbackBlocks,
+  flexibleItems: [morningFaithCandidate],
+}));
+assert.equal(
+  morningFallbackPlan.sessions.find((session) => session.title === morningFaithCandidate.title)?.startTime,
+  '05:00',
+  'when no post-Fajr gap fits, the remaining morning gap is considered'
+);
+assertNoFixedOverlap(morningFallbackPlan, morningFallbackBlocks);
+
+const anyWindowFallbackBlocks = [
+  fajrBlock,
+  { id: 'morning-commitment', title: 'Commitment', kind: 'commitment' as const, startMinute: 340, endMinute: 660 },
+];
+const anyWindowFallbackPlan = buildPlannerPlan(makeInput({
+  date: '2024-01-07',
+  fixedBlocks: anyWindowFallbackBlocks,
+  flexibleItems: [{ ...morningFaithCandidate, minutes: 25, minSessionMinutes: 25 }],
+}));
+assert.equal(
+  anyWindowFallbackPlan.sessions.find((session) => session.title === morningFaithCandidate.title)?.startTime,
+  '11:00',
+  'when no morning gap fits, placement falls back to any available gap'
+);
+assertNoFixedOverlap(anyWindowFallbackPlan, anyWindowFallbackBlocks);
+console.log('PASS Faith morning items prefer after Fajr, then morning fallback, then any gap without overlaps');
+
 const weekdayPlan = buildPlannerPlan(makeInput({
   tracks: [track({ allowedWeekdays: 1 << 5, weeklyTargetMinutes: 300 })],
 }));
