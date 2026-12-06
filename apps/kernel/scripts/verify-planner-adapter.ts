@@ -447,10 +447,10 @@ const overdueHint = scheduledTask({
 const firstReplan = mergePlannerScheduleTasks({
   existing: [overdueHint],
   planned: [scheduledTask({
-    id: 'islamic-study-1511',
-    time: '15:11',
-    startTime: '15:11',
-    endTime: '15:26',
+    id: 'islamic-study-1600',
+    time: '16:00',
+    startTime: '16:00',
+    endTime: '16:15',
     title: 'Islamic study',
     source: 'planner',
     kind: 'flexible',
@@ -458,7 +458,8 @@ const firstReplan = mergePlannerScheduleTasks({
   mode: 'from-now',
 });
 assert.equal(firstReplan.length, 1);
-assert.equal(firstReplan[0].id, 'islamic-study-1511');
+assert.equal(firstReplan[0].id, 'islamic-study-1600');
+assert.equal(firstReplan[0].startTime, '16:00');
 const secondReplanPlanned = [scheduledTask({
   id: 'islamic-study-2055',
   time: '20:55',
