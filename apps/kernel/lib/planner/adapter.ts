@@ -111,7 +111,7 @@ export function adhkarHintsForFlags(flags: PlannerFaithAdhkarFlags | null): Task
     .map(({ label }) => ({
       province: 'faith',
       label,
-      reason: 'Open Faith > Dhikr to count',
+      reason: 'Count each part in Faith > Dhikr',
     }));
 }
 
@@ -413,7 +413,14 @@ function toEngineSettings(settings: PlannerSettings): PlannerEngineSettings {
 export function makeFlexibleCandidates(
   hints: ReturnType<typeof extractPendingTaskHints>,
   minimumSessionMinutes: number,
-  fajrBlockEndMinute?: number
+  prayerWindows?: {
+    fajrEndMinute?: number;
+    dhuhrStartMinute?: number;
+    asrStartMinute?: number;
+    maghribStartMinute?: number;
+    ishaEndMinute?: number;
+    sleepMinute?: number;
+  }
 ): { candidates: FlexibleCandidate[]; provinceById: Map<string, TaskProvince> } {
   const candidates: FlexibleCandidate[] = [];
   const provinceById = new Map<string, TaskProvince>();
@@ -433,9 +440,24 @@ export function makeFlexibleCandidates(
       preferredWindow,
       ...(hint.province === 'faith' &&
         preferredWindow === 'morning' &&
-        fajrBlockEndMinute !== undefined
-        ? { preferredStartMinute: fajrBlockEndMinute }
+        prayerWindows?.fajrEndMinute !== undefined
+        ? { preferredStartMinute: prayerWindows.fajrEndMinute }
         : {}),
+      ...(hint.label === 'Morning adhkar' && {
+        earliestStart: prayerWindows?.fajrEndMinute ?? 1440,
+        latestEnd: prayerWindows?.dhuhrStartMinute ?? 0,
+      }),
+      ...(hint.label === 'Evening adhkar' && {
+        earliestStart: prayerWindows?.asrStartMinute ?? 1440,
+        latestEnd: prayerWindows?.maghribStartMinute ?? 0,
+      }),
+      ...(hint.label === 'Before-sleep adhkar' && {
+        earliestStart: prayerWindows?.ishaEndMinute ?? 1440,
+        latestEnd: prayerWindows?.sleepMinute ?? 0,
+      }),
+      ...(hint.label === 'Surah Al-Mulk' && {
+        earliestStart: prayerWindows?.ishaEndMinute ?? 1440,
+      }),
     });
     provinceById.set(id, hint.province);
   });
@@ -583,6 +605,9 @@ function sessionTask(
     ...(session.trackId ? { trackId: session.trackId } : {}),
     ...(session.roadmapTaskId ? { roadmapTaskId: session.roadmapTaskId } : {}),
     plannedMinutes: session.plannedMinutes,
+    ...(session.title === 'Morning adhkar' && { href: '/faith/dhikr/morning' }),
+    ...(session.title === 'Evening adhkar' && { href: '/faith/dhikr/evening' }),
+    ...(session.title === 'Before-sleep adhkar' && { href: '/faith/dhikr/sleep' }),
     ...(session.extra ? { extra: true } : {}),
   };
 }
@@ -672,13 +697,19 @@ export async function preparePlannerSchedule(
     ...extractPendingTaskHints(buildProvinceContext(provinceRows), { isFriday, isFastDay }),
     ...adhkarHintsForFlags(adhkarFlags),
   ];
-  const fajrBlockEndMinute = fixedBlocks.find(
-    (block) => block.kind === 'prayer' && block.prayer === 'fajr'
-  )?.endMinute;
+  const prayerBlock = (prayer: keyof PrayerTimes) =>
+    fixedBlocks.find((block) => block.kind === 'prayer' && block.prayer === prayer);
   const flexible = makeFlexibleCandidates(
     hints,
     params.settings.minSessionMinutes,
-    fajrBlockEndMinute
+    {
+      fajrEndMinute: prayerBlock('fajr')?.endMinute,
+      dhuhrStartMinute: prayerBlock('dhuhr')?.startMinute,
+      asrStartMinute: prayerBlock('asr')?.startMinute,
+      maghribStartMinute: prayerBlock('maghrib')?.startMinute,
+      ishaEndMinute: prayerBlock('isha')?.endMinute,
+      sleepMinute: parseTimeToMinutes(params.settings.sleepTime) ?? undefined,
+    }
   );
   const activeTracks = tracks.filter((track) => track.active);
   const roadmapById = new Map(roadmapTasks.map((task) => [task.id, task]));
