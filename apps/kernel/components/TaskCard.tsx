@@ -1,6 +1,7 @@
 'use client';
 
 import clsx from 'clsx';
+import Link from 'next/link';
 import { Check, Flag, RotateCcw } from 'lucide-react';
 import { getTaskProvincePresentation } from '@/lib/task-province-presentation';
 import type { ScheduledTask } from '@/lib/types';
@@ -34,7 +35,14 @@ export default function TaskCard({
           : 'border-zinc-900 bg-zinc-900/40'
       )}
     >
-      {!isNonActionable && (
+      {task.href ? (
+        <Link
+          href={task.href}
+          className="mt-0.5 shrink-0 rounded-lg border border-zinc-800 px-2.5 py-1 text-[10px] text-zinc-300 hover:border-zinc-700"
+        >
+          Open
+        </Link>
+      ) : !isNonActionable && (
         <button
           onClick={() => onMarkDone(task.id)}
           disabled={isDone || isSkipped}
@@ -84,7 +92,7 @@ export default function TaskCard({
           Skip
         </button>
       )}
-      {isDone && !isNonActionable && onUndo && (
+      {isDone && !isNonActionable && !task.href && onUndo && (
         <button
           onClick={() => onUndo(task.id)}
           className="mt-0.5 text-[10px] text-zinc-600 hover:text-zinc-300"

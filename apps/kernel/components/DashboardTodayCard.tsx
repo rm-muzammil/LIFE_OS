@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { Check, ChevronDown, ChevronUp, Loader2, RefreshCw } from 'lucide-react';
 import { getDashboardTodayGroups } from '@/lib/dashboard-today';
@@ -161,18 +162,30 @@ export default function DashboardTodayCard({ onTicked }: { onTicked: () => Promi
               {province.label}
             </span>
           </div>
+          {task.href && task.description && (
+            <p className="mt-0.5 text-[11px] text-zinc-500">{task.description}</p>
+          )}
           <p className="mt-0.5 text-[11px] text-zinc-500">{task.timeLabel} · {timeRange(task)}</p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void updateTask(task.id, undo ? 'pending' : 'done')}
-            disabled={controlsDisabled}
-            className="flex items-center gap-1 rounded-lg bg-brand-500 px-2.5 py-1.5 text-xs font-medium text-zinc-950 disabled:opacity-50"
-          >
-            {actionId === task.id ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}
-            {undo ? 'Undo' : 'Done'}
-          </button>
+          {task.href ? (
+            <Link
+              href={task.href}
+              className="rounded-lg border border-zinc-800 px-2.5 py-1.5 text-xs text-zinc-300 hover:border-zinc-700"
+            >
+              Open
+            </Link>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void updateTask(task.id, undo ? 'pending' : 'done')}
+              disabled={controlsDisabled}
+              className="flex items-center gap-1 rounded-lg bg-brand-500 px-2.5 py-1.5 text-xs font-medium text-zinc-950 disabled:opacity-50"
+            >
+              {actionId === task.id ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}
+              {undo ? 'Undo' : 'Done'}
+            </button>
+          )}
           {!undo && (
             <button
               type="button"

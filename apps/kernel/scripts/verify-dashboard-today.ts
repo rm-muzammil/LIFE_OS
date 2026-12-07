@@ -31,7 +31,10 @@ function task(
 }
 
 const groups = getDashboardTodayGroups([
-  task('active-later-start', 'pending', '10:10', '10:45'),
+  task('active-later-start', 'pending', '10:10', '10:45', {
+    href: '/faith/dhikr/morning',
+    description: 'Count each part in Faith > Dhikr',
+  }),
   task('active-earlier-start', 'pending', '10:00', '10:30'),
   task('next-2', 'pending', '11:00', '11:15'),
   task('next-1', 'pending', '10:45', '11:00'),
@@ -48,5 +51,6 @@ assert.deepEqual(
 );
 assert.deepEqual(groups.earlier.map((item) => item.id), ['earlier']);
 assert.deepEqual(groups.completed.map((item) => item.id), ['done']);
+assert.equal(groups.nowAndNext.find((item) => item.id === 'active-later-start')?.href, '/faith/dhikr/morning');
 assert.equal(getTaskProvincePresentation('sk').label, 'Learning');
 console.log('PASS dashboard Today groups active items, next two, earlier pending, and completed by time');

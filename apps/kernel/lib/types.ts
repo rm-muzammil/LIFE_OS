@@ -77,6 +77,7 @@ export interface ScheduledTask {
   notifyAt: string; // PKT time to fire notification
   startTime?: string;
   endTime?: string;
+  href?: string;
   kind?: 'prayer' | 'commitment' | 'roadmap' | 'track' | 'flexible';
   source?: 'planner' | 'ai' | 'manual';
   trackId?: string;
