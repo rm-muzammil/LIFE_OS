@@ -76,9 +76,9 @@ console.log('PASS hint labels map to preferred windows and unknown labels fall b
 assert.deepEqual(
   adhkarHintsForFlags(null).map(({ label, reason }) => [label, reason]),
   [
-    ['Morning adhkar', 'Open Faith > Dhikr to count'],
-    ['Evening adhkar', 'Open Faith > Dhikr to count'],
-    ['Before-sleep adhkar', 'Open Faith > Dhikr to count'],
+    ['Morning adhkar', 'Count each part in Faith > Dhikr'],
+    ['Evening adhkar', 'Count each part in Faith > Dhikr'],
+    ['Before-sleep adhkar', 'Count each part in Faith > Dhikr'],
   ]
 );
 assert.deepEqual(
@@ -93,19 +93,46 @@ console.log('PASS adhkar hints are generated only for false Faith log flags');
 const faithMorningCandidate = makeFlexibleCandidates(
   [{ province: 'faith', label: 'Daily verse memorization', reason: 'not done' }],
   25,
-  340
+  { fajrEndMinute: 340 }
 ).candidates[0];
 assert.equal(faithMorningCandidate.preferredWindow, 'morning');
 assert.equal(faithMorningCandidate.preferredStartMinute, 340);
+const adhkarCandidates = makeFlexibleCandidates(
+  [
+    { province: 'faith', label: 'Morning adhkar', reason: 'Count each part in Faith > Dhikr' },
+    { province: 'faith', label: 'Evening adhkar', reason: 'Count each part in Faith > Dhikr' },
+    { province: 'faith', label: 'Before-sleep adhkar', reason: 'Count each part in Faith > Dhikr' },
+    { province: 'faith', label: 'Surah Al-Mulk', reason: 'Read the surah' },
+  ],
+  25,
+  {
+    fajrEndMinute: 340,
+    dhuhrStartMinute: 770,
+    asrStartMinute: 995,
+    maghribStartMinute: 1160,
+    ishaEndMinute: 1280,
+    sleepMinute: 1380,
+  }
+).candidates;
+assert.deepEqual(
+  adhkarCandidates.map(({ title, earliestStart, latestEnd }) => [title, earliestStart, latestEnd]),
+  [
+    ['Morning adhkar', 340, 770],
+    ['Evening adhkar', 995, 1160],
+    ['Before-sleep adhkar', 1280, 1380],
+    ['Surah Al-Mulk', 1280, undefined],
+  ]
+);
 assert.equal(
   makeFlexibleCandidates(
     [{ province: 'work', label: 'Deep work block', reason: 'not logged' }],
     25,
-    340
+    { fajrEndMinute: 340 }
   ).candidates[0].preferredStartMinute,
   undefined
 );
-console.log('PASS only Faith morning hints receive the Fajr-block start boundary');
+console.log('PASS flexible hints use hard prayer-anchored adhkar and Surah Al-Mulk windows');
+console.log('PASS only Faith morning hints receive the Fajr-block preferred start boundary');
 
 function scheduledTask(overrides: Partial<ScheduledTask> & Pick<ScheduledTask, 'id' | 'time' | 'title'>): ScheduledTask {
   return {
@@ -145,6 +172,11 @@ function timeOrder(tasks: ScheduledTask[]): string[] {
   return tasks.map((task) => task.startTime ?? task.time);
 }
 
+function timeMinute(time: string): number {
+  const [hour, minute] = time.split(':').map(Number);
+  return hour * 60 + minute;
+}
+
 async function main() {
 const commitment: PlannerCommitmentRow = {
   id: 'commitment-id',
@@ -182,12 +214,13 @@ const track: PlannerTrackRow = {
   createdAt: new Date(),
   updatedAt: new Date(),
 };
+const emptyDayDependencies = dependencies([], {
+  async listCommitments() { return [commitment]; },
+  async listTracks() { return [track]; },
+});
 const emptyDay = await preparePlannerSchedule(
   { userId: 'fixture-user', date, mode: 'full', now, settings },
-  dependencies([], {
-    async listCommitments() { return [commitment]; },
-    async listTracks() { return [track]; },
-  })
+  emptyDayDependencies
 );
 assert.equal(emptyDay.confirmationRequired, false);
 assert.equal(emptyDay.prayerSource, 'default');
@@ -225,6 +258,27 @@ assert.deepEqual(
   emptyDay.tasks?.filter((task) => task.title.endsWith('adhkar')).map((task) => task.title).sort(),
   ['Before-sleep adhkar', 'Evening adhkar', 'Morning adhkar']
 );
+const adhkarTasks = emptyDay.tasks?.filter((task) => task.title.endsWith('adhkar')) ?? [];
+assert.deepEqual(
+  adhkarTasks.map((task) => [task.title, task.href, task.description]),
+  [
+    ['Morning adhkar', '/faith/dhikr/morning', 'Count each part in Faith > Dhikr'],
+    ['Evening adhkar', '/faith/dhikr/evening', 'Count each part in Faith > Dhikr'],
+    ['Before-sleep adhkar', '/faith/dhikr/sleep', 'Count each part in Faith > Dhikr'],
+  ]
+);
+const adhkarByTitle = new Map(adhkarTasks.map((task) => [task.title, task]));
+assert.ok(timeMinute(adhkarByTitle.get('Morning adhkar')!.startTime!) >= 340);
+assert.ok(timeMinute(adhkarByTitle.get('Morning adhkar')!.endTime!) <= 770);
+assert.ok(timeMinute(adhkarByTitle.get('Evening adhkar')!.startTime!) >= 995);
+assert.ok(timeMinute(adhkarByTitle.get('Evening adhkar')!.endTime!) <= 1160);
+assert.ok(timeMinute(adhkarByTitle.get('Before-sleep adhkar')!.startTime!) >= 1280);
+assert.ok(timeMinute(adhkarByTitle.get('Before-sleep adhkar')!.endTime!) <= 1380);
+const repeatedEmptyDay = await preparePlannerSchedule(
+  { userId: 'fixture-user', date, mode: 'full', now, settings },
+  emptyDayDependencies
+);
+assert.deepEqual(repeatedEmptyDay.tasks, emptyDay.tasks, 'adhkar placement is deterministic');
 assert.deepEqual(timeOrder(emptyDay.tasks ?? []), [...timeOrder(emptyDay.tasks ?? [])].sort());
 console.log('PASS full-day plan with no pre-existing items has the exact five legacy-shaped prayer entries');
 

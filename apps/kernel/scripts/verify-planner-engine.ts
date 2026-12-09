@@ -86,6 +86,58 @@ for (const session of overlapPlan.sessions) {
 }
 console.log('PASS fixed-block avoidance and sessions stay inside the day window');
 
+const adhkarWindowBlocks: PlannerEngineInput['fixedBlocks'] = [
+  { id: 'fajr', title: 'Fajr', kind: 'prayer', prayer: 'fajr', startMinute: 310, endMinute: 340 },
+  { id: 'dhuhr', title: 'Dhuhr', kind: 'prayer', prayer: 'dhuhr', startMinute: 770, endMinute: 800 },
+  { id: 'asr', title: 'Asr', kind: 'prayer', prayer: 'asr', startMinute: 995, endMinute: 1025 },
+  { id: 'maghrib', title: 'Maghrib', kind: 'prayer', prayer: 'maghrib', startMinute: 1160, endMinute: 1190 },
+  { id: 'isha', title: 'Isha', kind: 'prayer', prayer: 'isha', startMinute: 1250, endMinute: 1280 },
+];
+const adhkarWindowInput = makeInput({
+  fixedBlocks: adhkarWindowBlocks,
+  flexibleItems: [
+    { id: 'morning', title: 'Morning adhkar', description: '', minutes: 10, minSessionMinutes: 10, preferredWindow: 'morning', earliestStart: 340, latestEnd: 770 },
+    { id: 'evening', title: 'Evening adhkar', description: '', minutes: 10, minSessionMinutes: 10, preferredWindow: 'afternoon', earliestStart: 995, latestEnd: 1160 },
+    { id: 'sleep', title: 'Before-sleep adhkar', description: '', minutes: 5, minSessionMinutes: 5, preferredWindow: 'night', earliestStart: 1280, latestEnd: 1380 },
+    { id: 'mulk', title: 'Surah Al-Mulk', description: '', minutes: 10, minSessionMinutes: 10, preferredWindow: 'night', earliestStart: 1280 },
+  ],
+});
+const adhkarWindowPlan = buildPlannerPlan(adhkarWindowInput);
+const expectedHardWindows: Record<string, [number, number | undefined]> = {
+  'Morning adhkar': [340, 770],
+  'Evening adhkar': [995, 1160],
+  'Before-sleep adhkar': [1280, 1380],
+  'Surah Al-Mulk': [1280, undefined],
+};
+for (const session of adhkarWindowPlan.sessions) {
+  const [earliest, latest] = expectedHardWindows[session.title]!;
+  assert.ok(minute(session.startTime) >= earliest, `${session.title} respects its earliest start`);
+  if (latest !== undefined) {
+    assert.ok(minute(session.endTime) <= latest, `${session.title} finishes inside its hard window`);
+  }
+}
+assert.equal(adhkarWindowPlan.sessions.length, 4);
+assertNoFixedOverlap(adhkarWindowPlan, adhkarWindowBlocks);
+assert.deepEqual(buildPlannerPlan(adhkarWindowInput), adhkarWindowPlan, 'hard-window planning is deterministic');
+
+const noWindowPlan = buildPlannerPlan(makeInput({
+  fixedBlocks: [
+    { id: 'blocked-window', title: 'Busy until Dhuhr', kind: 'commitment', startMinute: 340, endMinute: 770 },
+  ],
+  flexibleItems: [{
+    id: 'morning-adhkar',
+    title: 'Morning adhkar',
+    description: '',
+    minutes: 10,
+    minSessionMinutes: 10,
+    earliestStart: 340,
+    latestEnd: 770,
+  }],
+}));
+assert.deepEqual(noWindowPlan.sessions, [], 'hard-window items never fall back outside their window');
+assert.equal(noWindowPlan.dropped[0]?.reason, 'no-window');
+console.log('PASS adhkar and Surah Al-Mulk hard windows are enforced; no-window drops do not fall back');
+
 const duePlan = buildPlannerPlan(makeInput({
   roadmapTasks: [
     { id: 'later', title: 'Later due task', dueDate: '2024-01-03', estimateMinutes: 25, priority: 1 },

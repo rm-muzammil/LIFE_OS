@@ -6,7 +6,7 @@ const LAST_PLANNING_MINUTE = 1439;
 
 export type PlannerSessionKind = 'roadmap' | 'track' | 'flexible';
 export type PlanMode = 'full' | 'from-now';
-export type DroppedReason = 'no-gap' | 'daily-cap' | 'focus-cap' | 'overbooked';
+export type DroppedReason = 'no-gap' | 'no-window' | 'daily-cap' | 'focus-cap' | 'overbooked';
 
 export interface PlannerEngineSettings {
   wakeTime: string;
@@ -51,6 +51,8 @@ export interface FlexibleCandidate {
   minSessionMinutes?: number;
   preferredWindow?: PreferredWindow;
   preferredStartMinute?: number;
+  earliestStart?: number;
+  latestEnd?: number;
 }
 
 export interface PlannedSession {
@@ -113,6 +115,8 @@ interface CandidateState {
   trackId?: string;
   preferredWindow?: PreferredWindow;
   preferredStartMinute?: number;
+  earliestStart?: number;
+  latestEnd?: number;
   extra?: true;
 }
 
@@ -310,6 +314,18 @@ function availableSlots(
   );
 }
 
+function intersectRanges(
+  first: { start: number; end: number } | null,
+  second: { start: number; end: number } | null
+): { start: number; end: number } | null {
+  if (!first) return second;
+  if (!second) return first;
+  return {
+    start: Math.max(first.start, second.start),
+    end: Math.min(first.end, second.end),
+  };
+}
+
 function addDropped(
   dropped: DroppedPlanItem[],
   candidate: CandidateState,
@@ -343,6 +359,8 @@ function createCandidateState(params: {
   trackId?: string;
   preferredWindow?: PreferredWindow;
   preferredStartMinute?: number;
+  earliestStart?: number;
+  latestEnd?: number;
   extra?: true;
 }): CandidateState {
   return { ...params, remainingMinutes: params.minutes };
@@ -440,6 +458,8 @@ export function buildPlannerPlan(input: PlannerEngineInput): PlannerEngineResult
       priority: item.priority ?? 5,
       preferredWindow: item.preferredWindow,
       preferredStartMinute: item.preferredStartMinute,
+      earliestStart: item.earliestStart,
+      latestEnd: item.latestEnd,
     }));
   }
 
@@ -510,16 +530,35 @@ export function buildPlannerPlan(input: PlannerEngineInput): PlannerEngineResult
   const placeCandidate = (candidate: CandidateState): boolean => {
     if (candidate.remainingMinutes < candidate.minSessionMinutes) return false;
     const placementBudget = Math.min(budgetRemaining, focusCapRemaining ?? Infinity);
+    const hasHardWindow =
+      candidate.earliestStart !== undefined || candidate.latestEnd !== undefined;
+    const hardWindow = hasHardWindow
+      ? {
+          start: candidate.earliestStart ?? 0,
+          end: candidate.latestEnd ?? LAST_PLANNING_MINUTE,
+        }
+      : null;
     const preferred = candidate.preferredWindow
       ? preferredWindowRange(candidate.preferredWindow, wakeMinute, sleepMinute)
       : null;
     const preferredAfterStart = preferred && candidate.preferredStartMinute !== undefined
       ? { ...preferred, start: Math.max(preferred.start, candidate.preferredStartMinute) }
       : preferred;
-    let slots = availableSlots(gaps, input.settings.breakMinutes, placementBudget, preferredAfterStart);
+    const candidateWindow = intersectRanges(preferredAfterStart, hardWindow);
+    let slots = availableSlots(
+      gaps,
+      input.settings.breakMinutes,
+      placementBudget,
+      candidateWindow
+    );
     if (preferred && !slots.some((slot) => slot.available >= candidate.minSessionMinutes)) {
-      slots = availableSlots(gaps, input.settings.breakMinutes, placementBudget, preferred);
-      if (!slots.some((slot) => slot.available >= candidate.minSessionMinutes)) {
+      slots = availableSlots(
+        gaps,
+        input.settings.breakMinutes,
+        placementBudget,
+        hardWindow ?? preferred
+      );
+      if (!hasHardWindow && !slots.some((slot) => slot.available >= candidate.minSessionMinutes)) {
         slots = availableSlots(gaps, input.settings.breakMinutes, placementBudget, null);
       }
     }
@@ -581,10 +620,23 @@ export function buildPlannerPlan(input: PlannerEngineInput): PlannerEngineResult
       if (!placeCandidate(candidate)) break;
     }
     if (candidate.remainingMinutes > 0) {
+      const noWindowSlot = candidate.earliestStart !== undefined || candidate.latestEnd !== undefined
+        ? !availableSlots(
+            gaps,
+            input.settings.breakMinutes,
+            Infinity,
+            {
+              start: candidate.earliestStart ?? 0,
+              end: candidate.latestEnd ?? LAST_PLANNING_MINUTE,
+            }
+          ).some((slot) => slot.available >= candidate.minSessionMinutes)
+        : false;
       addDropped(
         dropped,
         candidate,
-        focusCapRemaining < candidate.minSessionMinutes
+        noWindowSlot
+          ? 'no-window'
+          : focusCapRemaining < candidate.minSessionMinutes
           ? 'focus-cap'
           : droppedReason(candidate, budgetRemaining, candidate.minSessionMinutes)
       );

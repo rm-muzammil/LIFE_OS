@@ -8,9 +8,6 @@ export type FaithScheduleChanges = Partial<Pick<
   | 'asr'
   | 'maghrib'
   | 'isha'
-  | 'morningAdhkar'
-  | 'eveningAdhkar'
-  | 'beforeSleepAdhkar'
   | 'laIlaha'
   | 'subhanallahi'
   | 'tafseerDone'
@@ -80,9 +77,6 @@ function snapshotFaithChanges(
     ...(changes.asr !== undefined && { asr: input.asr }),
     ...(changes.maghrib !== undefined && { maghrib: input.maghrib }),
     ...(changes.isha !== undefined && { isha: input.isha }),
-    ...(changes.morningAdhkar !== undefined && { morningAdhkar: input.morningAdhkar }),
-    ...(changes.eveningAdhkar !== undefined && { eveningAdhkar: input.eveningAdhkar }),
-    ...(changes.beforeSleepAdhkar !== undefined && { beforeSleepAdhkar: input.beforeSleepAdhkar }),
     ...(changes.laIlaha !== undefined && { laIlaha: input.laIlaha }),
     ...(changes.subhanallahi !== undefined && { subhanallahi: input.subhanallahi }),
     ...(changes.tafseerDone !== undefined && { tafseerDone: input.tafseerDone }),
@@ -101,9 +95,6 @@ function applyChanges(input: FaithDailyLogInput, changes: FaithScheduleChanges):
   if (changes.asr !== undefined) input.asr = changes.asr;
   if (changes.maghrib !== undefined) input.maghrib = changes.maghrib;
   if (changes.isha !== undefined) input.isha = changes.isha;
-  if (changes.morningAdhkar !== undefined) input.morningAdhkar = changes.morningAdhkar;
-  if (changes.eveningAdhkar !== undefined) input.eveningAdhkar = changes.eveningAdhkar;
-  if (changes.beforeSleepAdhkar !== undefined) input.beforeSleepAdhkar = changes.beforeSleepAdhkar;
   if (changes.laIlaha !== undefined) input.laIlaha = changes.laIlaha;
   if (changes.subhanallahi !== undefined) input.subhanallahi = changes.subhanallahi;
   if (changes.tafseerDone !== undefined) input.tafseerDone = changes.tafseerDone;
@@ -125,11 +116,6 @@ function restoreChanges(
   if (changes.asr !== undefined) input.asr = snapshot?.asr ?? false;
   if (changes.maghrib !== undefined) input.maghrib = snapshot?.maghrib ?? false;
   if (changes.isha !== undefined) input.isha = snapshot?.isha ?? false;
-  if (changes.morningAdhkar !== undefined) input.morningAdhkar = snapshot?.morningAdhkar ?? false;
-  if (changes.eveningAdhkar !== undefined) input.eveningAdhkar = snapshot?.eveningAdhkar ?? false;
-  if (changes.beforeSleepAdhkar !== undefined) {
-    input.beforeSleepAdhkar = snapshot?.beforeSleepAdhkar ?? false;
-  }
   if (changes.laIlaha !== undefined) input.laIlaha = snapshot?.laIlaha ?? false;
   if (changes.subhanallahi !== undefined) input.subhanallahi = snapshot?.subhanallahi ?? false;
   if (changes.tafseerDone !== undefined) input.tafseerDone = snapshot?.tafseerDone ?? false;
@@ -245,15 +231,16 @@ export function mapScheduledTaskToFaithChanges(
   if (title.includes('islamic study')) {
     return { islamicStudyMinutes: task.plannedMinutes || 15 };
   }
-  if (title.includes('morning') && title.includes('adhkar')) {
-    return { morningAdhkar: true };
-  }
-  if (title.includes('evening') && title.includes('adhkar')) {
-    return { eveningAdhkar: true };
-  }
-  if (title.includes('before sleep') && title.includes('adhkar')) {
-    return { beforeSleepAdhkar: true };
-  }
+  return null;
+}
+
+function adhkarFlagForTask(
+  task: ScheduledTask
+): 'morningAdhkar' | 'eveningAdhkar' | 'beforeSleepAdhkar' | null {
+  const title = task.title.trim().toLowerCase().replace(/[-\s]+/g, ' ');
+  if (title === 'morning adhkar') return 'morningAdhkar';
+  if (title === 'evening adhkar') return 'eveningAdhkar';
+  if (title === 'before sleep adhkar') return 'beforeSleepAdhkar';
   return null;
 }
 
@@ -261,8 +248,11 @@ export function isFaithScheduleTaskDone(
   task: ScheduledTask,
   log: FaithDailyLogInput | null
 ): boolean {
+  if (!log) return false;
+  const adhkarFlag = adhkarFlagForTask(task);
+  if (adhkarFlag) return log[adhkarFlag] === true;
   const changes = mapScheduledTaskToFaithChanges(task);
-  if (!changes || !log) return false;
+  if (!changes) return false;
 
   for (const field of Object.keys(changes) as Array<keyof FaithScheduleChanges>) {
     const expected = changes[field];

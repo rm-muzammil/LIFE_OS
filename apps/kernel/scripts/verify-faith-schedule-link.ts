@@ -81,9 +81,9 @@ const mappings: Array<{
     task: task('Islamic study', { plannedMinutes: 35 }),
     expected: { islamicStudyMinutes: 35 },
   },
-  { task: task('Morning adhkar'), expected: { morningAdhkar: true } },
-  { task: task('Evening adhkar'), expected: { eveningAdhkar: true } },
-  { task: task('Before-sleep adhkar'), expected: { beforeSleepAdhkar: true } },
+  { task: task('Morning adhkar'), expected: null },
+  { task: task('Evening adhkar'), expected: null },
+  { task: task('Before-sleep adhkar'), expected: null },
   { task: task('Unlinked reflection'), expected: null },
 ];
 
@@ -319,3 +319,20 @@ assert.equal(isFaithScheduleTaskDone(completedDhikr, faithLog), false);
 faithLog.subhanallahi = true;
 assert.equal(isFaithScheduleTaskDone(completedDhikr, faithLog), true);
 console.log('PASS Faith read overlay marks linked items done only when all mapped flags are true');
+
+for (const [title, flag] of [
+  ['Morning adhkar', 'morningAdhkar'],
+  ['Evening adhkar', 'eveningAdhkar'],
+  ['Before-sleep adhkar', 'beforeSleepAdhkar'],
+] as const) {
+  const adhkarTask = task(title, { href: '/faith/dhikr' });
+  const adhkarLog = blankLog();
+  const doneTask = prepareScheduledTaskStatus(adhkarTask, 'done', atTime('12:00'));
+  const doneSync = prepareFaithDailyLogUpdate(adhkarTask, doneTask, adhkarLog, 'done');
+  assert.equal(doneSync.shouldSync, false, `${title} is not ticked as a whole`);
+  assert.equal(doneSync.input[flag], false, `${title} flag is controlled by Dhikr parts`);
+  adhkarLog[flag] = true;
+  assert.equal(isFaithScheduleTaskDone(adhkarTask, adhkarLog), true);
+  assert.equal(adhkarTask.href, '/faith/dhikr');
+}
+console.log('PASS adhkar Done does not change Faith flags; completed Dhikr flags overlay as done');

@@ -26,7 +26,7 @@ interface TodayResponse {
 
 type DroppedScheduleItem = {
   title: string;
-  reason: 'no-gap' | 'daily-cap' | 'focus-cap' | 'overbooked';
+  reason: 'no-gap' | 'no-window' | 'daily-cap' | 'focus-cap' | 'overbooked';
   minutes: number;
 };
 
@@ -38,6 +38,7 @@ interface GenerateResponse {
 
 const DROP_REASON_LABELS: Record<DroppedScheduleItem['reason'], string> = {
   'no-gap': 'No gap',
+  'no-window': 'No free time in its window',
   'daily-cap': 'Daily cap',
   'focus-cap': 'Focus cap',
   overbooked: 'Overbooked',
