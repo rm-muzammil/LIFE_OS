@@ -267,6 +267,39 @@ export function computeVisibleTasks(tasks: ScheduledTask[], nowPKT: Date): Visib
   return { visible, missed, upcoming, done, skipped, commitments };
 }
 
+/** Partitions planner tasks without the legacy visible-task cap or hideAfter filter. */
+export function computePlannerVisibleTasks(
+  tasks: ScheduledTask[],
+  nowPKT: Date
+): VisibleTasksResult {
+  const nowMinutes = nowPKT.getHours() * 60 + nowPKT.getMinutes();
+  const visible: ScheduledTask[] = [];
+  const upcoming: ScheduledTask[] = [];
+  const missed: ScheduledTask[] = [];
+  const done: ScheduledTask[] = [];
+  const skipped: ScheduledTask[] = [];
+  const commitments: ScheduledTask[] = [];
+
+  for (const task of tasks) {
+    if (task.kind === 'commitment') {
+      commitments.push(task);
+      continue;
+    }
+    if (task.locked) continue;
+
+    if (task.status === 'missed') missed.push(task);
+    else if (task.status === 'done') done.push(task);
+    else if (task.status === 'skipped') skipped.push(task);
+    else if (task.status === 'pending' || task.status === 'rescheduled') {
+      if (toMinutes(task.visibleAfter) <= nowMinutes) visible.push(task);
+      else upcoming.push(task);
+    }
+  }
+
+  visible.sort((a, b) => a.priority - b.priority || toMinutes(a.time) - toMinutes(b.time));
+  return { visible, missed, upcoming, done, skipped, commitments };
+}
+
 /** Marks a prayer task missed once its hideAfter window has passed uncompleted. Never reschedules prayers. */
 export function sweepMissedPrayers(tasks: ScheduledTask[], nowPKT: Date): ScheduledTask[] {
   const nowMinutes = nowPKT.getHours() * 60 + nowPKT.getMinutes();

@@ -11,11 +11,13 @@ export default function TaskCard({
   onMarkDone,
   onSkip,
   onUndo,
+  overdue = false,
 }: {
   task: ScheduledTask;
   onMarkDone: (id: string) => void;
   onSkip?: (id: string) => void;
   onUndo?: (id: string) => void;
+  overdue?: boolean;
 }) {
   const isMissed = task.status === 'missed';
   const isDone = task.status === 'done';
@@ -71,6 +73,7 @@ export default function TaskCard({
             </span>
           )}
           {isSkipped && <span className="text-[10px] font-medium text-zinc-500">skipped</span>}
+          {overdue && <span className="text-[10px] font-medium text-amber-500">Overdue</span>}
           {isRescheduled && task.originalTime && (
             <span className="flex items-center gap-1 text-[10px] text-zinc-600">
               <RotateCcw size={10} />
