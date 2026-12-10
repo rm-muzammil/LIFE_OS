@@ -107,6 +107,20 @@ function groupByWindow(
   return windows.filter((w) => w.tasks.length > 0);
 }
 
+function taskMinuteOfDay(value: string | undefined): number | null {
+  if (!value) return null;
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value);
+  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
+}
+
+function isTaskOverdue(task: ScheduledTask, nowPKTMinute: number): boolean {
+  if (task.kind === 'commitment') return false;
+  if (task.status !== 'pending' && task.status !== 'rescheduled') return false;
+  const start = taskMinuteOfDay(task.startTime ?? task.time);
+  const end = taskMinuteOfDay(task.endTime);
+  return start !== null && end !== null && start <= nowPKTMinute && end <= nowPKTMinute;
+}
+
 export default function SchedulePage() {
   const [data, setData] = useState<TodayResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -210,6 +224,13 @@ export default function SchedulePage() {
     )
   );
   const now = new Date();
+  const pktNow = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Karachi',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).format(now);
+  const nowPKTMinute = taskMinuteOfDay(pktNow) ?? 0;
 
   return (
     <div className="max-w-2xl mx-auto px-4 py-8 pb-24 md:pb-8">
@@ -307,7 +328,13 @@ export default function SchedulePage() {
             <p className="text-xs font-medium text-zinc-600 mb-2">{w.label}</p>
             <div className="space-y-2">
               {w.tasks.map((t) => (
-                <TaskCard key={t.id} task={t} onMarkDone={markDone} onSkip={markSkipped} />
+                <TaskCard
+                  key={t.id}
+                  task={t}
+                  onMarkDone={markDone}
+                  onSkip={markSkipped}
+                  overdue={data?.plannerMode === true && isTaskOverdue(t, nowPKTMinute)}
+                />
               ))}
             </div>
           </div>

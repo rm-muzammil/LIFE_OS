@@ -3,7 +3,11 @@ import { db } from '@/db';
 import { chatMessages, dailySchedule } from '@/db/schema';
 import { eq, gte, and, desc, lte } from 'drizzle-orm';
 import { todayPKT, nowPKT } from '@/lib/time';
-import { computeVisibleTasks, sweepMissedPrayers } from '@/lib/scheduler';
+import {
+  computePlannerVisibleTasks,
+  computeVisibleTasks,
+  sweepMissedPrayers,
+} from '@/lib/scheduler';
 import { addCalendarDays } from '@/lib/planner/time';
 import { getPrayerTimesWithSource } from '@/lib/planner/prayer';
 import { getApiUserId } from '@/lib/auth';
@@ -107,8 +111,11 @@ export async function GET() {
     tasks = storedTasks.map((task) =>
       isFaithScheduleTaskDone(task, faithLog) ? { ...task, status: 'done' as const } : task
     );
-    const { visible, missed, upcoming, done, skipped, commitments } = computeVisibleTasks(tasks, now);
     const plannerMode = tasks.some((task) => task.source === 'planner');
+    const partitions = plannerMode
+      ? computePlannerVisibleTasks(tasks, now)
+      : computeVisibleTasks(tasks, now);
+    const { visible, missed, upcoming, done, skipped, commitments } = partitions;
     const prayerTimes = getTaskPrayerTimes(tasks);
     const response: Record<string, unknown> = {
       date,
