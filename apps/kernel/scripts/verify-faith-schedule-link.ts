@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {
+  getHrefAdhkarDoneGuardResult,
   isFaithScheduleTaskDone,
   mapScheduledTaskToFaithChanges,
   prepareFaithDailyLogUpdate,
@@ -327,11 +328,15 @@ for (const [title, flag] of [
 ] as const) {
   const adhkarTask = task(title, { href: '/faith/dhikr' });
   const adhkarLog = blankLog();
+  assert.equal(getHrefAdhkarDoneGuardResult(adhkarTask, 'done', adhkarLog), 'reject');
   const doneTask = prepareScheduledTaskStatus(adhkarTask, 'done', atTime('12:00'));
   const doneSync = prepareFaithDailyLogUpdate(adhkarTask, doneTask, adhkarLog, 'done');
   assert.equal(doneSync.shouldSync, false, `${title} is not ticked as a whole`);
   assert.equal(doneSync.input[flag], false, `${title} flag is controlled by Dhikr parts`);
+  assert.equal(getHrefAdhkarDoneGuardResult(adhkarTask, 'skipped', adhkarLog), 'continue');
+  assert.equal(getHrefAdhkarDoneGuardResult(adhkarTask, 'pending', adhkarLog), 'continue');
   adhkarLog[flag] = true;
+  assert.equal(getHrefAdhkarDoneGuardResult(adhkarTask, 'done', adhkarLog), 'noop');
   assert.equal(isFaithScheduleTaskDone(adhkarTask, adhkarLog), true);
   assert.equal(adhkarTask.href, '/faith/dhikr');
 }

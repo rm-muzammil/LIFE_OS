@@ -244,6 +244,17 @@ function adhkarFlagForTask(
   return null;
 }
 
+export function getHrefAdhkarDoneGuardResult(
+  task: ScheduledTask,
+  status: TaskStatus,
+  log: FaithDailyLogInput | null
+): 'continue' | 'reject' | 'noop' {
+  if (status !== 'done' || !task.href) return 'continue';
+  const flag = adhkarFlagForTask(task);
+  if (!flag) return 'continue';
+  return log?.[flag] === true ? 'noop' : 'reject';
+}
+
 export function isFaithScheduleTaskDone(
   task: ScheduledTask,
   log: FaithDailyLogInput | null

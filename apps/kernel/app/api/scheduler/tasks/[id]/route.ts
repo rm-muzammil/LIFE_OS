@@ -8,6 +8,7 @@ import { syncPlannerTaskToRoadmap } from '@/lib/planner/adapter';
 import { getApiUserId } from '@/lib/auth';
 import { getDailyLog, defaultDailyLog, saveDailyLog } from '@/lib/faith/daily-log';
 import {
+  getHrefAdhkarDoneGuardResult,
   isFaithScheduleTaskDone,
   isPrayerScheduleTask,
   mapScheduledTaskToFaithChanges,
@@ -70,6 +71,24 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     if (task.locked || task.kind === 'commitment') {
       return NextResponse.json({ error: 'This schedule item is not actionable' }, { status: 409 });
     }
+    if (getHrefAdhkarDoneGuardResult(task, body.status, null) === 'reject') {
+      let faithLog: FaithDailyLog | null;
+      try {
+        faithLog = await getDailyLog(userId, date);
+      } catch (err) {
+        console.error('scheduler/tasks PATCH Faith log lookup failed', err);
+        return NextResponse.json({ error: 'Internal error' }, { status: 500 });
+      }
+      const guardResult = getHrefAdhkarDoneGuardResult(task, body.status, toDailyLogInput(faithLog, date));
+      if (guardResult === 'reject') {
+        return NextResponse.json(
+          { error: 'Open the Dhikr page to complete this item' },
+          { status: 409 }
+        );
+      }
+      if (guardResult === 'noop') return NextResponse.json({ task, faithSync: 'n/a' });
+    }
+
     const now = nowPKT();
     const faithChanges = mapScheduledTaskToFaithChanges(task);
     let faithLog: FaithDailyLog | null = null;
