@@ -2,6 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, Pencil, Plus, Trash2 } from 'lucide-react';
+import Link from 'next/link';
 import type { PlannerCommitmentRow, PlannerBlock, PlannerOverlapWarning } from '@/lib/planner/types';
 import { formatMinutesAsTime } from '@/lib/planner/time';
 import { jsonBody, plannerRequest } from '@/lib/planner/client';
@@ -214,6 +215,9 @@ export default function PlannerTimetablePage() {
   return (
     <div className="space-y-5">
       {error && <p role="alert" className="rounded-xl border border-red-900/60 bg-red-950/30 p-3 text-sm text-red-300">{error}</p>}
+      <div className="flex justify-end">
+        <Link href="/planner/import" className="btn-secondary">Import CSV</Link>
+      </div>
 
       <section className="card space-y-4 p-5">
         <div>

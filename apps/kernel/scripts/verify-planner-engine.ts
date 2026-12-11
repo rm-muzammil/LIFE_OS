@@ -281,6 +281,7 @@ console.log('PASS a 25-minute gap fits a 25-minute session without trailing brea
 const bufferedCommitment: PlannerCommitmentRow = {
   id: '00000000-0000-4000-8000-000000000001',
   userId: 'fixture-user',
+  importBatchId: null,
   title: 'Lecture',
   kind: 'lecture',
   weekday: 2,

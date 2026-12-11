@@ -947,11 +947,56 @@ export const plannerSettings = pgTable('planner_settings', {
   ),
 }));
 
+export const plannerImportBatches = pgTable(
+  'planner_import_batches',
+  {
+    id: uuid('id').notNull().defaultRandom(),
+    userId: text('user_id').notNull(),
+    filename: text('filename').notNull(),
+    contentHash: text('content_hash').notNull(),
+    status: text('status').notNull().default('pending'),
+    rowCount: integer('row_count').notNull().default(0),
+    createdCount: integer('created_count').notNull().default(0),
+    skippedCount: integer('skipped_count').notNull().default(0),
+    errorCount: integer('error_count').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.userId, table.id] }),
+    filenameCheck: check(
+      'planner_import_batches_filename_check',
+      sql`char_length(${table.filename}) BETWEEN 1 AND 255`
+    ),
+    hashCheck: check(
+      'planner_import_batches_hash_check',
+      sql`${table.contentHash} ~ '^[0-9a-f]{64}$'`
+    ),
+    statusCheck: check(
+      'planner_import_batches_status_check',
+      sql`${table.status} IN ('pending', 'done', 'failed')`
+    ),
+    countsCheck: check(
+      'planner_import_batches_counts_check',
+      sql`${table.rowCount} >= 0 AND ${table.createdCount} >= 0 AND ${table.skippedCount} >= 0 AND ${table.errorCount} >= 0`
+    ),
+    userCreatedIdx: index('planner_import_batches_user_created_idx').on(
+      table.userId,
+      table.createdAt
+    ),
+    userHashIdx: index('planner_import_batches_user_hash_idx').on(
+      table.userId,
+      table.contentHash
+    ),
+  })
+);
+
 export const plannerCommitments = pgTable(
   'planner_commitments',
   {
     id: uuid('id').notNull().defaultRandom(),
     userId: text('user_id').notNull(),
+    importBatchId: uuid('import_batch_id'),
     title: text('title').notNull(),
     kind: text('kind').notNull(),
     weekday: smallint('weekday'),
@@ -970,6 +1015,11 @@ export const plannerCommitments = pgTable(
   },
   (table) => ({
     pk: primaryKey({ columns: [table.userId, table.id] }),
+    userBatchFk: foreignKey({
+      name: 'planner_commitments_user_batch_fk',
+      columns: [table.userId, table.importBatchId],
+      foreignColumns: [plannerImportBatches.userId, plannerImportBatches.id],
+    }).onDelete('cascade'),
     titleCheck: check(
       'planner_commitments_title_check',
       sql`char_length(${table.title}) BETWEEN 1 AND 120`
@@ -1031,10 +1081,16 @@ export const plannerCommitmentExceptions = pgTable(
     userId: text('user_id').notNull(),
     commitmentId: uuid('commitment_id').notNull(),
     date: text('date').notNull(),
+    importBatchId: uuid('import_batch_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
     pk: primaryKey({ columns: [table.userId, table.commitmentId, table.date] }),
+    userBatchFk: foreignKey({
+      name: 'planner_commitment_exceptions_user_batch_fk',
+      columns: [table.userId, table.importBatchId],
+      foreignColumns: [plannerImportBatches.userId, plannerImportBatches.id],
+    }).onDelete('cascade'),
     dateCheck: check(
       'planner_commitment_exceptions_date_check',
       sql`${table.date} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`
@@ -1204,6 +1260,8 @@ export type NewRoadmapTask = typeof roadmapTasks.$inferInsert;
 export type PlannerSettingsRow = typeof plannerSettings.$inferSelect;
 export type PlannerCommitment = typeof plannerCommitments.$inferSelect;
 export type NewPlannerCommitment = typeof plannerCommitments.$inferInsert;
+export type PlannerImportBatch = typeof plannerImportBatches.$inferSelect;
+export type NewPlannerImportBatch = typeof plannerImportBatches.$inferInsert;
 export type PlannerCommitmentException = typeof plannerCommitmentExceptions.$inferSelect;
 export type PlannerTrack = typeof plannerTracks.$inferSelect;
 export type NewPlannerTrack = typeof plannerTracks.$inferInsert;
