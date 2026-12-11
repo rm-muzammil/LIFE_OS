@@ -181,6 +181,7 @@ async function main() {
 const commitment: PlannerCommitmentRow = {
   id: 'commitment-id',
   userId: 'fixture-user',
+  importBatchId: null,
   title: 'Lecture',
   kind: 'lecture',
   weekday: weekdayForDate(date),

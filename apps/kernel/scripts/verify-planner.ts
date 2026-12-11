@@ -47,6 +47,7 @@ function commitment(
   return {
     id,
     userId: '',
+    importBatchId: null,
     title: id,
     kind: 'lecture',
     weekday: 5,
