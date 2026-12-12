@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import { db } from '@/db';
 import {
   plannerCommitmentExceptions,
@@ -23,7 +23,23 @@ import { getPrayerTimesWithSource } from '@/lib/planner/prayer';
 import { getPlannerSettings, listCommitments } from '@/lib/planner/repo';
 import { todayPKT } from '@/lib/time';
 
+
 const INSERT_CHUNK_SIZE = 100;
+const IMPORT_BATCH_TTL_MS = 24 * 60 * 60 * 1000;
+
+async function purgeExpiredPlannerImportBatches(userId: string) {
+  const expiredBefore = new Date(Date.now() - IMPORT_BATCH_TTL_MS);
+
+  await db.delete(plannerImportBatches).where(and(
+    eq(plannerImportBatches.userId, userId),
+    eq(plannerImportBatches.status, 'pending'),
+    lt(plannerImportBatches.createdAt, expiredBefore),
+    or(
+      isNull(plannerImportBatches.confirmStartedAt),
+      lt(plannerImportBatches.confirmStartedAt, expiredBefore)
+    )!
+  ));
+}
 
 export interface PlannerCsvPreviewResult {
   batchId: string | null;
@@ -80,6 +96,8 @@ export async function preparePlannerCsvPreview(
   userId: string,
   parsed: ParsedPlannerCsv
 ): Promise<PlannerCsvPreviewResult> {
+  await purgeExpiredPlannerImportBatches(userId);
+
   const [commitments, prayerBlocksByDate, duplicate] = await Promise.all([
     listCommitments(userId),
     getPrayerBlocksByDate(userId),
@@ -237,6 +255,20 @@ export async function getPlannerImportBatch(userId: string, batchId: string) {
   return batch ?? null;
 }
 
+async function claimPlannerImportBatch(userId: string, batchId: string) {
+  const [claimed] = await db.update(plannerImportBatches)
+    .set({ confirmStartedAt: new Date() })
+    .where(and(
+      eq(plannerImportBatches.userId, userId),
+      eq(plannerImportBatches.id, batchId),
+      eq(plannerImportBatches.status, 'pending'),
+      isNull(plannerImportBatches.confirmStartedAt)
+    ))
+    .returning({ id: plannerImportBatches.id });
+
+  return Boolean(claimed);
+}
+
 export async function confirmPlannerCsvImport(
   userId: string,
   batchId: string,
@@ -246,6 +278,8 @@ export async function confirmPlannerCsvImport(
   | { kind: 'conflict'; status: string }
   | { kind: 'success'; counts: { created: number; skipped: number; errors: number } }
 > {
+  await purgeExpiredPlannerImportBatches(userId);
+
   if (bytes.byteLength > MAX_PLANNER_CSV_BYTES) throw new Error('CSV file exceeds the 1 MB limit.');
   const parsed = parsePlannerCsv(bytes, filename);
   const batch = await getPlannerImportBatch(userId, batchId);
@@ -255,8 +289,15 @@ export async function confirmPlannerCsvImport(
   }
   if (batch.status !== 'pending') return { kind: 'conflict', status: batch.status };
 
+
   const commitments = await listCommitments(userId);
   const analysis = analyzePlannerCsv(parsed.rows, commitments);
+
+  if (!(await claimPlannerImportBatch(userId, batchId))) {
+    const current = await getPlannerImportBatch(userId, batchId);
+    return { kind: 'conflict', status: current?.status ?? 'unknown' };
+  }
+
   const rowsToCreate = analysis.rows.filter(
     (row) => row.type === 'commitment' && row.issues.length === 0 && row.duplicateReason === null
   );
@@ -341,7 +382,10 @@ export async function listPlannerImportBatches(userId: string) {
     createdAt: plannerImportBatches.createdAt,
     completedAt: plannerImportBatches.completedAt,
   }).from(plannerImportBatches)
-    .where(eq(plannerImportBatches.userId, userId))
+    .where(and(
+      eq(plannerImportBatches.userId, userId),
+      inArray(plannerImportBatches.status, ['done', 'failed'])
+    ))
     .orderBy(desc(plannerImportBatches.createdAt));
 }
 
@@ -385,6 +429,11 @@ export async function deletePlannerImportBatch(
         DELETE FROM planner_import_batches
         WHERE user_id = ${userId}
           AND id = ${batchId}::uuid
+          AND (
+            status <> 'pending'
+            OR confirm_started_at IS NULL
+            OR confirm_started_at < now() - interval '10 minutes'
+          )
         RETURNING id
       )
       SELECT counts.commitments, counts.exceptions

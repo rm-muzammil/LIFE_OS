@@ -36,6 +36,20 @@ export async function DELETE(request: NextRequest, { params }: { params: { id: s
   }
 
   const deletedCounts = await deletePlannerImportBatch(userId, params.id);
-  if (!deletedCounts) return NextResponse.json({ error: 'not found' }, { status: 404 });
+  if (!deletedCounts) {
+    const confirming =
+      batch.status === 'pending' &&
+      batch.confirmStartedAt !== null &&
+      Date.now() - batch.confirmStartedAt.getTime() < 10 * 60 * 1000;
+
+    if (confirming) {
+      return NextResponse.json(
+        { error: 'Import confirmation is in progress. Try deleting this batch later.' },
+        { status: 409 }
+      );
+    }
+
+    return NextResponse.json({ error: 'not found' }, { status: 404 });
+  }
   return NextResponse.json({ deleted: true, counts: deletedCounts });
 }

@@ -961,6 +961,7 @@ export const plannerImportBatches = pgTable(
     errorCount: integer('error_count').notNull().default(0),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     completedAt: timestamp('completed_at', { withTimezone: true }),
+    confirmStartedAt: timestamp('confirm_started_at', { withTimezone: true }),
   },
   (table) => ({
     pk: primaryKey({ columns: [table.userId, table.id] }),
