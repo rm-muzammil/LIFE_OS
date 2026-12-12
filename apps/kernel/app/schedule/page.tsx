@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, useCallback } from 'react';
+import Link from 'next/link';
 import { RefreshCw, Loader2 } from 'lucide-react';
 import TaskCard from '@/components/TaskCard';
 import type { ScheduledTask } from '@/lib/types';
@@ -300,9 +301,29 @@ export default function SchedulePage() {
       )}
 
       {!loading && data?.generationError && (
-        <div className="mb-4 rounded-lg border border-amber-900/50 bg-amber-950/20 px-4 py-2 text-xs text-amber-500">
-          Last generation had an issue: {data.generationError}
-        </div>
+        data.generationError.includes('Gemini') && !data.plannerMode ? (
+          <div className="mb-4 rounded-xl border border-amber-900/50 bg-amber-950/20 p-4 text-sm text-amber-200">
+            <p>
+              Your AI schedule needs a working Gemini key. You can add one in Settings, or turn on Plan my day automatically in Planner settings, which needs no key.
+            </p>
+            <div className="mt-3 flex flex-wrap gap-4 text-xs font-medium">
+              <Link href="/settings" className="text-amber-300 underline underline-offset-4">
+                Settings
+              </Link>
+              <Link href="/planner/settings" className="text-amber-300 underline underline-offset-4">
+                Planner settings
+              </Link>
+            </div>
+            <details className="mt-3 text-xs text-amber-400/80">
+              <summary className="cursor-pointer">Details</summary>
+              <p className="mt-2 break-words">{data.generationError}</p>
+            </details>
+          </div>
+        ) : (
+          <div className="mb-4 rounded-lg border border-amber-900/50 bg-amber-950/20 px-4 py-2 text-xs text-amber-500">
+            Last generation had an issue: {data.generationError}
+          </div>
+        )
       )}
 
       {!loading && data?.plannerMode && (data.prayerSource === 'default' || data.degraded) && (
